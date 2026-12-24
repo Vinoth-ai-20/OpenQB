@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -53,14 +53,6 @@ jobs:
             target: x86_64-unknown-linux-gnu
             asset_label: linux-x86_64
             bin_name: openqb
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            asset_label: macos-aarch64
-            bin_name: openqb
-          - os: macos-latest
-            target: x86_64-apple-darwin
-            asset_label: macos-x86_64
-            bin_name: openqb
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -89,25 +81,21 @@ jobs:
           Copy-Item "README.md", "LICENSE", "NOTICE", "THIRD_PARTY_LICENSES" "$stage/"
           Compress-Archive -Path "$stage/*" -DestinationPath "dist/openqb-${{ github.ref_name }}-${{ matrix.asset_label }}.zip"
 
-      - name: Package Unix tar.gz
-        if: runner.os != 'Windows'
+      - name: Package Linux tar.gz
+        if: runner.os == 'Linux'
         run: |
           stage="dist/openqb-${{ matrix.asset_label }}"
           mkdir -p "$stage"
           cp "target/${{ matrix.target }}/release/${{ matrix.bin_name }}" "$stage/"
           cp README.md LICENSE NOTICE THIRD_PARTY_LICENSES "$stage/"
-          if [ "${{ runner.os }}" = "Linux" ]; then
-            cp packaging/linux/openqb.desktop "$stage/"
-          else
-            cp packaging/macos/Info.plist "$stage/"
-          fi
+          cp packaging/linux/openqb.desktop "$stage/"
           tar -czf "dist/openqb-${{ github.ref_name }}-${{ matrix.asset_label }}.tar.gz" -C dist "openqb-${{ matrix.asset_label }}"
 
       - name: Package Linux DEB
         if: runner.os == 'Linux'
         run: |
           VER="${GITHUB_REF_NAME#v}"
-          case "$VER" in [0-9]*) ;; *) VER="0.1.0" ;; esac
+          case "$VER" in [0-9]*) ;; *) VER="0.1.1" ;; esac
           deb_root="dist/deb_pkg"
           mkdir -p "$deb_root/DEBIAN" "$deb_root/usr/bin" "$deb_root/usr/share/applications" "$deb_root/usr/share/doc/openqb"
           cp "target/${{ matrix.target }}/release/openqb" "$deb_root/usr/bin/openqb"
@@ -118,17 +106,6 @@ jobs:
           printf "Package: openqb\nVersion: %s\nSection: science\nPriority: optional\nArchitecture: amd64\nMaintainer: OpenQB Contributors\nDescription: Open-Source Molecular Modelling & Visualization Workbench\n" "$VER" > "$deb_root/DEBIAN/control"
           dpkg-deb --build "$deb_root" "dist/openqb-${{ github.ref_name }}-${{ matrix.asset_label }}.deb"
 
-      - name: Package macOS App & DMG
-        if: runner.os == 'macOS'
-        run: |
-          app_stage="dist/dmg_stage/OpenQB.app"
-          mkdir -p "$app_stage/Contents/MacOS" "$app_stage/Contents/Resources"
-          cp "target/${{ matrix.target }}/release/openqb" "$app_stage/Contents/MacOS/openqb"
-          chmod +x "$app_stage/Contents/MacOS/openqb"
-          cp packaging/macos/Info.plist "$app_stage/Contents/Info.plist"
-          ln -s /Applications dist/dmg_stage/Applications
-          hdiutil create -volname "OpenQB" -srcfolder dist/dmg_stage -ov -format UDZO "dist/openqb-${{ github.ref_name }}-${{ matrix.asset_label }}.dmg"
-
       - uses: actions/upload-artifact@v4
         with:
           name: release-${{ matrix.asset_label }}
@@ -136,7 +113,6 @@ jobs:
             dist/*.zip
             dist/*.tar.gz
             dist/*.deb
-            dist/*.dmg
 
   publish-release:
     name: Publish GitHub Release
@@ -153,15 +129,15 @@ jobs:
         run: |
           cd artifacts
           shopt -s nullglob
-          files=(*.zip *.tar.gz *.deb *.dmg)
+          files=(*.zip *.tar.gz *.deb)
           sha256sum "${files[@]}" > SHA256SUMS.txt
 
       - name: Write release notes
         run: |
-          cat << 'EOF' > release_notes.md
+          cat << EOF > release_notes.md
           ## OpenQB ${GITHUB_REF_NAME} (Pre-release)
 
-          > **Unsigned Binaries:** These release binaries are unsigned (Windows SmartScreen and macOS Gatekeeper may warn on first launch).
+          > **Unsigned Binaries:** These release binaries are unsigned (Windows SmartScreen may warn on first launch).
 
           ### Known Limitations
           - OpenQB does not bundle proprietary quantum chemistry engines; external engines (`openqc`, `g16`, `g09`, `orca`) are user-provided.

@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.1] - 2026-12-24
+
+### Changed
+
+- Pause macOS in CI and release workflows (`windows-latest` and `ubuntu-latest` only; remove macOS artifacts, DMG, and `Info.plist` packaging steps while retaining files) until `v1.0.0`; add `docs/PLATFORMS.md` and update platform tables in `README.md`.
+
 ## 0.1.0 - initial public release
 
 - Initial public pre-release of OpenQB (`openqb` desktop molecular builder, viewer, and job manager).

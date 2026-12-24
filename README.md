@@ -12,14 +12,26 @@ OpenQB is a molecular builder, viewer and job manager for OpenQC and other engin
 
 - **CPU:** 64-bit x86_64 or ARM64 processor.
 - **GPU (Optional for compute; display adapter or Vulkan software renderer for 3D UI):** `wgpu` supports hardware Vulkan/DX12/Metal GPUs as well as Linux `llvmpipe` software rendering.
-- **OS:** Windows 10/11 (x86_64), Linux (x86_64 / aarch64; X11 or Wayland), or macOS (Apple Silicon / Intel).
+- **OS:** Windows 10/11 (`x86_64`) and Linux (`x86_64`; X11 or Wayland). macOS is paused until `v1.0.0`. See [docs/PLATFORMS.md](docs/PLATFORMS.md).
+
+---
+
+## Supported Platforms
+
+| Platform | Status | Release Binaries | CI Coverage |
+|---|---|---|---|
+| Windows `x86_64` | Supported | Yes (`openqb-<tag>-windows-x86_64.zip`) | Full `clippy`, workspace tests, and release build (`windows-latest`) |
+| Linux `x86_64` | Supported | Yes (`openqb-<tag>-linux-x86_64.tar.gz`, `openqb-<tag>-linux-x86_64.deb`) | Full `clippy`, workspace tests, release build, and `cargo-deny` (`ubuntu-latest`) |
+| macOS (`arm64` / `x86_64`) | Paused until `v1.0.0` (source build best-effort) | No | None (paused; `cfg(target_os = "macos")` code & `Info.plist` kept) |
+
+See [docs/PLATFORMS.md](docs/PLATFORMS.md) for archived macOS workflow snippets to re-enable macOS builds in `v1.0.0`.
 
 ---
 
 ## Install & Run
 
 ### From Release Archives
-Download the pre-release archive (`.zip`, `.tar.gz`, `.deb`, or `.dmg`) for your platform, verify `SHA256SUMS.txt`, and run `openqb`:
+Download the pre-release archive (`.zip`, `.tar.gz`, or `.deb`) for your platform, verify `SHA256SUMS.txt`, and run `openqb`:
 
 ```bash
 # Check binary version
@@ -43,7 +55,7 @@ cargo build --release --locked --bin openqb
 
 ---
 
-## Features Implemented (v0.1.0)
+## Features Implemented (v<!-- version -->0.1.1<!-- /version -->)
 
 - **3D Molecular Renderer (`molecular-renderer`, `image-export`):** GPU-instanced raycasted sphere and cylinder impostors (`Ball & Stick`, `CPK Space-Fill`, `Tube`, `Wireframe`, `ONIOM Mixed`), multi-order bonds (double/triple/aromatic), PBC unit-cell box, dipole & normal-mode arrows, smooth Connolly/VDW/SAS PCM solvation cavities, slab clipping, depth fog, WCAG high-contrast element labels, calibrated diverging partial charge shading, ONIOM layer shading, synchronized multi-view cameras, ray picking, offscreen high-DPI PNG export, and animated GIF89a/TIFF/MP4 export.
 - **Zed-Styled Multi-Window UI, 8 Themes & Responsive Builder (`app-shell`, `preferences`):** 8 built-in themes plus custom Zed `.json` theme import; Periodic Table & Molecule Builder; `G1..Gn` Molecule Group viewport tabs; OS clipboard copy/cut/paste; `egui_plot` `(X, Y, units)` hover tooltips; and Wayland unified single-window dock fallback.

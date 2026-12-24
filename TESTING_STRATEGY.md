@@ -33,5 +33,5 @@ This specification covers **Section Q** of the Phase 1 functional specification.
 
 - `ubuntu-latest` (`x86_64`): Full workspace tests + `llvmpipe` headless `wgpu` render checks + `clippy -D warnings` + `cargo-deny` license/advisory audit.
 - `windows-latest` (`x86_64`): Full workspace tests + process-tree cancellation tests + WARP headless `wgpu` checks.
-- `macos-latest` (`aarch64` Apple Silicon): Full workspace tests + Metal headless `wgpu` checks.
+- `macos-latest` (`aarch64` / `x86_64`): Paused until `v1.0.0` (see [docs/PLATFORMS.md](docs/PLATFORMS.md)).
 - Cross-compile check: `aarch64-unknown-linux-gnu` and `aarch64-pc-windows-msvc` (reported as compile-verified until tested on native ARM64 hardware).
