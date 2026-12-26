@@ -140,8 +140,8 @@ jobs:
           > **Unsigned Binaries:** These release binaries are unsigned (Windows SmartScreen may warn on first launch).
 
           ### Known Limitations
-          - OpenQB does not bundle proprietary quantum chemistry engines; external engines (`openqc`, `g16`, `g09`, `orca`) are user-provided.
-          - When targeting OpenQC, `DFT NMR` and `D3(BJ)` dispersion are disabled in Calculation Setup.
+          - OpenQB does not bundle quantum chemistry engines or cloud price tables; external engines (`openqc`, `g16`, `g09`, `orca`) and `prices.toml` are user-provided.
+          - When targeting OpenQC, empirical dispersion requires `s-dftd3` (`OPENQC_DFTD3_LIB`), `DFT NMR` is unsupported, and `SCRF` is guarded to supported SCF/solvent combinations.
           - See `KNOWN_LIMITATIONS.md` for platform, Wayland, and export notes.
 
           ### OpenQC Experimental Methods (not yet validated against external references)

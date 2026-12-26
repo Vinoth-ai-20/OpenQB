@@ -9,9 +9,9 @@
   <key>CFBundleIdentifier</key>
   <string>org.openqb.workbench</string>
   <key>CFBundleVersion</key>
-  <string>0.1.7</string>
+  <string>0.1.8</string>
   <key>CFBundleShortVersionString</key>
-  <string>0.1.7</string>
+  <string>0.1.8</string>
   <key>CFBundleExecutable</key>
   <string>openqb</string>
   <key>CFBundlePackageType</key>
