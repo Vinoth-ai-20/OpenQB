@@ -12,4 +12,5 @@ molecule-core = { path = "../molecule-core" }
 molecule-model = { path = "../molecule-model" }
 molecular-geometry = { path = "../molecular-geometry" }
 serde = { workspace = true }
+serde_json = { workspace = true }
 thiserror = { workspace = true }

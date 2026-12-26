@@ -56,7 +56,7 @@ cargo build --release --locked --bin openqb
 
 ---
 
-## Features Implemented (v<!-- version -->0.1.3<!-- /version -->)
+## Features Implemented (v<!-- version -->0.1.4<!-- /version -->)
 
 - **3D Molecular Renderer (`molecular-renderer`, `image-export`):** GPU-instanced raycasted sphere and cylinder impostors (`Ball & Stick`, `CPK Space-Fill`, `Tube`, `Wireframe`, `ONIOM Mixed`), multi-order bonds (double/triple/aromatic), PBC unit-cell box, dipole & normal-mode arrows, smooth Connolly/VDW/SAS PCM solvation cavities, slab clipping, depth fog, WCAG high-contrast element labels, calibrated diverging partial charge shading, ONIOM layer shading, synchronized multi-view cameras, ray picking, offscreen high-DPI PNG export, and animated GIF89a/TIFF/MP4 export.
 - **Zed-Styled Multi-Window UI, 8 Themes & Responsive Builder (`app-shell`, `preferences`):** 8 built-in themes plus custom Zed `.json` theme import; Periodic Table & Molecule Builder; `G1..Gn` Molecule Group viewport tabs; OS clipboard copy/cut/paste; `egui_plot` `(X, Y, units)` hover tooltips; and Wayland unified single-window dock fallback.

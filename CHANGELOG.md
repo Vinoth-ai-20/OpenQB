@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.4] - 2026-12-26
+
+### Added
+
+- Add event.progress reducer/UI and typed schema_version=1 results.json loader (B1-B2)
+
 ## [0.1.3] - 2026-12-26
 
 ### Added

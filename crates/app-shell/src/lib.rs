@@ -36,7 +36,8 @@ use external_engine_adapter::{
 };
 use gaussian_io::{Link0Directives, load_gjf_file, write_gjf};
 use gaussian_output_parser::{
-    FchkData, GaussianLogData, parse_esp_file, parse_fchk_file, parse_log_file,
+    FchkData, GaussianLogData, OpenQcResultsData, OpenQcTelemetryData, parse_esp_file,
+    parse_fchk_file, parse_log_file, parse_results_json_file, parse_telemetry_json_file,
 };
 use glam::{Quat, Vec3};
 use graph_3d_ui::{Graph3DUiState, draw_3d_results_graph};
@@ -48,7 +49,7 @@ use image_export::{
     export_animation_gif_with_device, export_mp4_with_ffmpeg, export_png_sequence_with_device,
     render_scene_rgba_with_device, save_rgba_png, save_rgba_tiff,
 };
-use job_manager::{JobManager, JobStatus};
+use job_manager::{JobManager, JobStatus, ProgressPhase, reduce_progress_display};
 use jobs_ui::{JobsUiState, draw_current_jobs_and_prefs};
 use mo_editor_ui::{MoEditorUiState, draw_mo_editor};
 use molecular_geometry::{
@@ -174,6 +175,9 @@ pub struct WorkbenchState {
     pub active_category: FragmentCategory,
     pub active_template_idx: usize,
     pub active_log: Option<GaussianLogData>,
+    pub active_results: Option<OpenQcResultsData>,
+    pub active_telemetry: Option<OpenQcTelemetryData>,
+    pub active_telemetry_path: Option<PathBuf>,
     pub active_fchk: Option<FchkData>,
     pub active_cube: Option<VolumetricGrid>,
     pub selected_mode_index: Option<usize>,
@@ -319,6 +323,9 @@ impl Default for WorkbenchState {
             active_category: FragmentCategory::ElementHybrid,
             active_template_idx: 0,
             active_log: None,
+            active_results: None,
+            active_telemetry: None,
+            active_telemetry_path: None,
             active_fchk: None,
             active_cube: None,
             selected_mode_index: None,
@@ -1045,6 +1052,78 @@ impl WorkbenchState {
             format!("No .fchk or .ochk checkpoint file found on disk for job #{job_id}");
     }
 
+    /// Loads OpenQC `<job>.results.json` (`schema_version == 1`) as the primary data source,
+    /// using an optional `.fchk` / `.telemetry.json` sibling for atom elements and hardware metrics.
+    pub fn load_openqc_results(
+        &mut self,
+        results_path: &Path,
+        telemetry_path: Option<&Path>,
+        fchk_path: Option<&Path>,
+    ) -> bool {
+        let stem = results_path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .and_then(|s| s.strip_suffix(".results.json"))
+            .or_else(|| results_path.file_stem().and_then(|s| s.to_str()))
+            .unwrap_or("OpenQC");
+
+        let res = match parse_results_json_file(results_path) {
+            Ok(r) => r,
+            Err(e) => {
+                error!("Failed to load OpenQC results.json: {e}");
+                self.status_message = format!("OpenQC results.json error: {e}");
+                return false;
+            }
+        };
+
+        let fchk_tpl_group = fchk_path
+            .filter(|p| p.exists())
+            .and_then(|p| parse_fchk_file(p).ok())
+            .map(|f| MoleculeGroup::new(0, stem, f.to_molecule(1)));
+        let template_group = fchk_tpl_group.as_ref().or_else(|| self.active_group());
+
+        let log_equiv = res.to_gaussian_log_data(stem, template_group);
+        self.selected_mode_index = (!log_equiv.normal_modes.is_empty()).then_some(0);
+        self.animate_mode = false;
+        self.active_log = Some(log_equiv.clone());
+        self.active_results = Some(res.clone());
+        self.push_group(log_equiv.group);
+
+        let tel_candidate = telemetry_path
+            .filter(|p| p.exists())
+            .map(Path::to_path_buf)
+            .or_else(|| {
+                let derived = results_path
+                    .parent()
+                    .unwrap_or_else(|| Path::new("."))
+                    .join(format!("{stem}.telemetry.json"));
+                derived.exists().then_some(derived)
+            });
+        if let Some(tp) = tel_candidate {
+            match parse_telemetry_json_file(&tp) {
+                Ok(t) => {
+                    self.active_telemetry = Some(t);
+                    self.active_telemetry_path = Some(tp);
+                }
+                Err(e) => {
+                    self.status_message = format!("Loaded results.json (telemetry error: {e})");
+                    self.active_telemetry = res.embedded_telemetry.clone();
+                    self.active_telemetry_path = None;
+                }
+            }
+        } else {
+            self.active_telemetry = res.embedded_telemetry.clone();
+            self.active_telemetry_path = None;
+        }
+
+        self.pending_sibling_repaint = true;
+        self.status_message = format!(
+            "Loaded OpenQC results.json ({}, E={:.6} Eh)",
+            res.job_kind, res.total_energy_ha
+        );
+        true
+    }
+
     pub fn open_path(&mut self, path: &Path) {
         self.last_opened_path = Some(path.to_path_buf());
         self.pending_sibling_repaint = true;
@@ -1058,21 +1137,67 @@ impl WorkbenchState {
             .and_then(|s| s.to_str())
             .unwrap_or("")
             .to_ascii_lowercase();
-        if !matches!(ext.as_str(), "fchk" | "fch" | "chk")
-            && path.metadata().is_ok_and(|m| m.len() < 8_000_000)
-            && let Ok(txt) = std::fs::read_to_string(path)
-        {
-            self.file_viewer_text = txt;
+        if !matches!(ext.as_str(), "fchk" | "fch" | "chk") {
+            if matches!(ext.as_str(), "log" | "out") {
+                self.log_index.sync_file(path);
+            }
+            if path.metadata().is_ok_and(|m| m.len() < 8_000_000)
+                && let Ok(txt) = std::fs::read_to_string(path)
+            {
+                self.file_viewer_text = txt;
+            }
         }
         let file_name = path
             .file_name()
             .and_then(|s| s.to_str())
             .unwrap_or("Molecule")
             .to_string();
+        let file_name_lower = file_name.to_ascii_lowercase();
 
-        if file_name.to_ascii_lowercase().ends_with(".log.gz") || ext == "log" || ext == "out" {
+        if file_name_lower.ends_with(".results.json") || ext == "json" {
+            if file_name_lower.ends_with(".telemetry.json") {
+                match parse_telemetry_json_file(path) {
+                    Ok(tel) => {
+                        self.active_telemetry = Some(tel);
+                        self.active_telemetry_path = Some(path.to_path_buf());
+                        self.status_message = format!("Loaded OpenQC telemetry: {file_name}");
+                    }
+                    Err(e) => {
+                        self.status_message = format!("Error loading telemetry.json: {e}");
+                    }
+                }
+                return;
+            }
+            let fchk_sib = file_name
+                .strip_suffix(".results.json")
+                .map(|s| path.with_file_name(format!("{s}.fchk")))
+                .filter(|p| p.exists());
+            let _ = self.load_openqc_results(path, None, fchk_sib.as_deref());
+            return;
+        }
+
+        if file_name_lower.ends_with(".log.gz") || ext == "log" || ext == "out" {
+            // Use sibling OpenQC `results.json` as the primary data source when present;
+            // fall back to `.log` parsing only for files from other engines.
+            if matches!(ext.as_str(), "log" | "out") {
+                let res_sib = path.with_extension("results.json");
+                let tel_sib = path.with_extension("telemetry.json");
+                let fchk_sib = path.with_extension("fchk");
+                if res_sib.is_file()
+                    && self.load_openqc_results(
+                        &res_sib,
+                        tel_sib.is_file().then_some(tel_sib.as_path()),
+                        fchk_sib.is_file().then_some(fchk_sib.as_path()),
+                    )
+                {
+                    return;
+                }
+            }
             match parse_log_file(path) {
                 Ok(log) => {
+                    self.active_results = None;
+                    self.active_telemetry = None;
+                    self.active_telemetry_path = None;
                     let mut group = log.group.clone();
                     if !log.optimization_steps.is_empty()
                         && !log.route.as_deref().is_some_and(|r| {
@@ -1874,8 +1999,15 @@ impl WorkbenchFrameCtx<'_> {
         let stream_changed = self.state.job_manager.poll_updates_changed();
         let completed_ids = self.state.job_manager.take_completed_jobs();
         if !completed_ids.is_empty() && self.state.jobs_ui.auto_load_completed {
+            struct CompletedLocalJob {
+                id: u64,
+                out: Option<PathBuf>,
+                fchk: Option<PathBuf>,
+                results: Option<PathBuf>,
+                telemetry: Option<PathBuf>,
+            }
             let mut k8s_pulls = Vec::new();
-            let mut local_loads: Vec<(u64, Option<PathBuf>, Option<PathBuf>)> = Vec::new();
+            let mut local_loads: Vec<CompletedLocalJob> = Vec::new();
             for id in completed_ids {
                 if let Some(job) = self.state.job_manager.jobs.iter().find(|j| j.id == id) {
                     if job.backend.starts_with("k8s:") {
@@ -1883,7 +2015,29 @@ impl WorkbenchFrameCtx<'_> {
                     } else {
                         let out_opt = job.output_path.exists().then(|| job.output_path.clone());
                         let fchk_opt = job.fchk_path.clone().filter(|p| p.exists());
-                        local_loads.push((id, out_opt, fchk_opt));
+                        let res_opt = job
+                            .results_json_path
+                            .clone()
+                            .filter(|p| p.exists())
+                            .or_else(|| {
+                                let sib = job.output_path.with_extension("results.json");
+                                sib.exists().then_some(sib)
+                            });
+                        let tel_opt = job
+                            .telemetry_json_path
+                            .clone()
+                            .filter(|p| p.exists())
+                            .or_else(|| {
+                                let sib = job.output_path.with_extension("telemetry.json");
+                                sib.exists().then_some(sib)
+                            });
+                        local_loads.push(CompletedLocalJob {
+                            id,
+                            out: out_opt,
+                            fchk: fchk_opt,
+                            results: res_opt,
+                            telemetry: tel_opt,
+                        });
                     }
                 }
             }
@@ -1898,13 +2052,25 @@ impl WorkbenchFrameCtx<'_> {
                         format!("Cluster artifact auto-pull error (#{id}): {e}");
                 }
             }
-            for (id, out_opt, fchk_opt) in local_loads {
-                if let Some(out_path) = out_opt {
+            for item in local_loads {
+                if let Some(rp) = item.results {
+                    if let Some(out_path) = item.out.as_ref() {
+                        self.state.last_opened_path = Some(out_path.clone());
+                        self.state.log_index.sync_file(out_path);
+                    }
+                    let _ = self.state.load_openqc_results(
+                        &rp,
+                        item.telemetry.as_deref(),
+                        item.fchk.as_deref(),
+                    );
+                    self.state.following_job_id = Some(item.id);
+                    self.state.log_viewer_mode = LogViewerMode::AutoFollowJob;
+                } else if let Some(out_path) = item.out {
                     self.state.open_path(&out_path);
-                    self.state.following_job_id = Some(id);
+                    self.state.following_job_id = Some(item.id);
                     self.state.log_viewer_mode = LogViewerMode::AutoFollowJob;
                 }
-                if let Some(fp) = fchk_opt {
+                if let Some(fp) = item.fchk {
                     self.state.load_fchk_result(&fp, false);
                 }
             }
@@ -2078,21 +2244,60 @@ impl WorkbenchFrameCtx<'_> {
                     }
 
                     ui.separator();
-                    let (eng_label, eng_color) = if self.state.job_manager.has_running_jobs() {
-                        ("Job Running", tokens.status_warning)
-                    } else if self.state.openqc_detected
-                        || self.state.prefs.external_engines.openqc_executable.is_some()
-                    {
-                        ("OpenQC Ready", tokens.status_success)
-                    } else if self.state.prefs.external_engines.gaussian_executable.is_some() {
-                        ("Gaussian Ready", tokens.status_success)
-                    } else if self.state.prefs.external_engines.orca_executable.is_some() {
-                        ("ORCA Ready", tokens.status_success)
-                    } else {
-                        ("Viewer Mode", tokens.text_placeholder)
+                    let prog = reduce_progress_display(&self.state.job_manager.jobs);
+                    let (eng_label, eng_color) = match prog.phase {
+                        ProgressPhase::Idle => ("Idle", tokens.status_success),
+                        ProgressPhase::Cancelled => ("Idle · Cancelled", tokens.status_warning),
+                        ProgressPhase::Cancelling => ("Cancelling", tokens.status_warning),
+                        ProgressPhase::Queued | ProgressPhase::Running => {
+                            ("Job Running", tokens.status_warning)
+                        }
                     };
                     if zed_status_dot(ui, &tokens, eng_color, eng_label).clicked() {
                         self.state.win_job_manager_open = true;
+                    }
+                    if !prog.is_idle {
+                        ui.separator();
+                        let stage_lbl = prog.stage_badge();
+                        ui.label(
+                            RichText::new(&stage_lbl)
+                                .monospace()
+                                .size(11.0)
+                                .strong()
+                                .color(tokens.text_accent),
+                        );
+                        let count_lbl = prog.count_badge();
+                        if !count_lbl.is_empty() {
+                            ui.label(
+                                RichText::new(count_lbl)
+                                    .monospace()
+                                    .size(11.0)
+                                    .color(tokens.text),
+                            );
+                        }
+                        let bar = match prog.fraction {
+                            Some(f) => egui::ProgressBar::new(f)
+                                .desired_width(130.0)
+                                .show_percentage(),
+                            None => egui::ProgressBar::new(1.0)
+                                .desired_width(150.0)
+                                .animate(true)
+                                .text(prog.message.clone()),
+                        };
+                        ui.add(bar);
+                        ui.label(
+                            RichText::new(prog.elapsed_eta_text())
+                                .monospace()
+                                .size(11.0)
+                                .color(tokens.text_muted),
+                        );
+                    } else if let Some(cancelled_name) = &prog.cancelled_job_name {
+                        ui.separator();
+                        ui.label(
+                            RichText::new(format!("{cancelled_name} Cancelled"))
+                                .size(11.0)
+                                .color(tokens.status_warning),
+                        );
                     }
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

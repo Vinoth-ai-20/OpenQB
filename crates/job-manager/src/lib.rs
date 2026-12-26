@@ -53,6 +53,218 @@ pub enum JobStatus {
     Cancelled,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct JobProgressInfo {
+    pub stage: String,
+    pub stage_index: usize,
+    pub stage_count: usize,
+    pub index: usize,
+    pub total: Option<usize>,
+    pub fraction: Option<f64>,
+    pub eta_secs: Option<f64>,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProgressPhase {
+    Idle,
+    Queued,
+    Running,
+    Cancelling,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProgressDisplayState {
+    pub phase: ProgressPhase,
+    pub is_idle: bool,
+    pub active_job_id: Option<u64>,
+    pub active_job_name: Option<String>,
+    pub cancelled_job_name: Option<String>,
+    pub stage_name: String,
+    pub stage_index: usize,
+    pub stage_count: usize,
+    pub index: usize,
+    pub total: Option<usize>,
+    pub fraction: Option<f32>,
+    pub elapsed_secs: f64,
+    pub eta_secs: Option<f64>,
+    pub message: String,
+}
+
+impl ProgressDisplayState {
+    #[must_use]
+    pub fn stage_badge(&self) -> String {
+        if self.stage_count > 0 {
+            format!(
+                "{} (stage {} of {})",
+                self.stage_name,
+                self.stage_index.max(1),
+                self.stage_count
+            )
+        } else {
+            self.stage_name.clone()
+        }
+    }
+
+    #[must_use]
+    pub fn count_badge(&self) -> String {
+        match self.total {
+            Some(t) if t > 0 => format!("{}/{}", self.index, t),
+            _ if self.index > 0 => format!("{}", self.index),
+            _ => String::new(),
+        }
+    }
+
+    #[must_use]
+    pub fn elapsed_eta_text(&self) -> String {
+        let elapsed = format_duration_hms(self.elapsed_secs);
+        match self.eta_secs.filter(|e| e.is_finite() && *e >= 0.0) {
+            Some(eta) => format!("Elapsed {elapsed} · ETA {}", format_duration_hms(eta)),
+            None => format!("Elapsed {elapsed}"),
+        }
+    }
+}
+
+#[must_use]
+pub fn format_duration_hms(secs: f64) -> String {
+    let total_secs = secs.max(0.0).round() as u64;
+    let h = total_secs / 3600;
+    let m = (total_secs % 3600) / 60;
+    let s = total_secs % 60;
+    if h > 0 {
+        format!("{h:02}:{m:02}:{s:02}")
+    } else if m > 0 {
+        format!("{m:02}:{s:02}")
+    } else {
+        format!("{secs:.1}s")
+    }
+}
+
+/// Pure reducer turning the queue of jobs into a live progress view state:
+/// returns `Idle` only when no job is queued, running, or cancelling.
+#[must_use]
+pub fn reduce_progress_display(jobs: &[JobRecord]) -> ProgressDisplayState {
+    let active = jobs.iter().rev().find(|j| {
+        matches!(
+            j.status,
+            JobStatus::Cancelling | JobStatus::Running | JobStatus::Queued
+        )
+    });
+    if let Some(job) = active {
+        let (phase, stage_default, msg_default) = match job.status {
+            JobStatus::Cancelling => (
+                ProgressPhase::Cancelling,
+                "Cancelling".to_string(),
+                format!("Cancelling #{} {}...", job.id, job.name),
+            ),
+            JobStatus::Queued => (
+                ProgressPhase::Queued,
+                "Queued".to_string(),
+                format!("Queued #{} {}...", job.id, job.name),
+            ),
+            _ => (
+                ProgressPhase::Running,
+                "Running".to_string(),
+                job.log_tail
+                    .last()
+                    .cloned()
+                    .unwrap_or_else(|| format!("Running #{} {}...", job.id, job.name)),
+            ),
+        };
+        if let Some(p) = &job.progress {
+            let fraction = if matches!(job.status, JobStatus::Cancelling) {
+                None
+            } else {
+                p.fraction
+                    .filter(|f| f.is_finite())
+                    .map(|f| (f as f32).clamp(0.0, 1.0))
+            };
+            let stage_name = if matches!(job.status, JobStatus::Cancelling) {
+                format!("Cancelling ({})", p.stage)
+            } else if p.stage.trim().is_empty() {
+                stage_default
+            } else {
+                p.stage.clone()
+            };
+            let message =
+                if matches!(job.status, JobStatus::Cancelling) || p.message.trim().is_empty() {
+                    msg_default
+                } else {
+                    p.message.clone()
+                };
+            return ProgressDisplayState {
+                phase,
+                is_idle: false,
+                active_job_id: Some(job.id),
+                active_job_name: Some(job.name.clone()),
+                cancelled_job_name: None,
+                stage_name,
+                stage_index: p.stage_index.max(1),
+                stage_count: p.stage_count.max(1),
+                index: p.index,
+                total: p.total,
+                fraction,
+                elapsed_secs: job.elapsed_secs,
+                eta_secs: p.eta_secs,
+                message,
+            };
+        }
+        let (idx, tot, frac) = match job.parallel_progress {
+            Some((done, total)) if total > 0 && !matches!(job.status, JobStatus::Cancelling) => (
+                done,
+                Some(total),
+                Some((done as f32 / total as f32).clamp(0.0, 1.0)),
+            ),
+            _ => (0, None, None),
+        };
+        return ProgressDisplayState {
+            phase,
+            is_idle: false,
+            active_job_id: Some(job.id),
+            active_job_name: Some(job.name.clone()),
+            cancelled_job_name: None,
+            stage_name: stage_default,
+            stage_index: 1,
+            stage_count: 1,
+            index: idx,
+            total: tot,
+            fraction: frac,
+            elapsed_secs: job.elapsed_secs,
+            eta_secs: None,
+            message: msg_default,
+        };
+    }
+
+    let last_cancelled = jobs.last().filter(|j| j.status == JobStatus::Cancelled);
+    ProgressDisplayState {
+        phase: if last_cancelled.is_some() {
+            ProgressPhase::Cancelled
+        } else {
+            ProgressPhase::Idle
+        },
+        is_idle: true,
+        active_job_id: None,
+        active_job_name: None,
+        cancelled_job_name: last_cancelled.map(|j| format!("#{} {}", j.id, j.name)),
+        stage_name: if last_cancelled.is_some() {
+            "Cancelled".into()
+        } else {
+            "Idle".into()
+        },
+        stage_index: 0,
+        stage_count: 0,
+        index: 0,
+        total: None,
+        fraction: None,
+        elapsed_secs: last_cancelled.map_or(0.0, |j| j.elapsed_secs),
+        eta_secs: None,
+        message: last_cancelled
+            .map(|j| format!("Idle (last job #{} {} cancelled)", j.id, j.name))
+            .unwrap_or_else(|| "Idle".into()),
+    }
+}
+
 /// One task unit for local parallel execution (e.g. a single conformer frame or scan step).
 #[derive(Debug, Clone)]
 pub struct BatchTaskInput {
@@ -75,10 +287,13 @@ pub struct JobRecord {
     pub output_path: PathBuf,
     pub checkpoint_path: Option<PathBuf>,
     pub fchk_path: Option<PathBuf>,
+    pub results_json_path: Option<PathBuf>,
+    pub telemetry_json_path: Option<PathBuf>,
     pub pid: Option<u32>,
     pub status: JobStatus,
     pub started_at: Instant,
     pub elapsed_secs: f64,
+    pub progress: Option<JobProgressInfo>,
     pub scf_energies_ha: Vec<f64>,
     pub opt_energies_ha: Vec<f64>,
     pub log_tail: Vec<String>,
@@ -88,6 +303,8 @@ pub struct JobRecord {
 }
 
 enum RpcStreamEvent {
+    Progress(JobProgressInfo),
+    Stage(String),
     ScfCycle {
         step: u64,
         energy_ha: f64,
@@ -106,6 +323,8 @@ enum RpcStreamEvent {
         status: JobStatus,
         fchk_path: Option<PathBuf>,
         checkpoint_path: Option<PathBuf>,
+        results_json_path: Option<PathBuf>,
+        telemetry_json_path: Option<PathBuf>,
     },
 }
 
@@ -328,6 +547,12 @@ impl JobManager {
             self.telemetry_handles.insert(id, th);
         }
 
+        let is_openqc = engine_id == "openqc";
+        let results_json_path =
+            is_openqc.then(|| cmd.stdout_log_path.with_extension("results.json"));
+        let telemetry_json_path =
+            is_openqc.then(|| cmd.stdout_log_path.with_extension("telemetry.json"));
+
         self.jobs.push(JobRecord {
             id,
             name,
@@ -340,10 +565,13 @@ impl JobManager {
             output_path: cmd.stdout_log_path,
             checkpoint_path,
             fchk_path: None,
+            results_json_path,
+            telemetry_json_path,
             pid: Some(pid),
             status: JobStatus::Running,
             started_at: Instant::now(),
             elapsed_secs: 0.0,
+            progress: None,
             scf_energies_ha: Vec::new(),
             opt_energies_ha: Vec::new(),
             log_tail: Vec::new(),
@@ -356,8 +584,9 @@ impl JobManager {
         Ok(id)
     }
 
-    /// Launches `openqc --rpc`, streams live `event.scf_cycle` / `event.opt_step` JSON-RPC 2.0
-    /// notifications into `JobRecord` in real time, and persists `.log`, `.fchk`, and `.ochk` artifacts.
+    /// Launches `openqc --rpc`, streams live `event.progress` / `event.scf_cycle` / `event.opt_step`
+    /// JSON-RPC 2.0 notifications into `JobRecord` in real time, and persists `.log`, `.fchk`,
+    /// `.ochk`, `.results.json`, and `.telemetry.json` artifacts.
     pub fn submit_openqc_rpc(
         &mut self,
         name: impl Into<String>,
@@ -366,6 +595,30 @@ impl JobManager {
         input_path: PathBuf,
         gjf_contents: &str,
         backend: &str,
+    ) -> Result<u64, JobError> {
+        self.submit_openqc_rpc_with_env(
+            name,
+            executable,
+            work_dir,
+            input_path,
+            gjf_contents,
+            backend,
+            &[],
+        )
+    }
+
+    /// Same as `submit_openqc_rpc`, forwarding explicit environment overrides such as
+    /// `OPENQC_DFTD3_LIB`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn submit_openqc_rpc_with_env(
+        &mut self,
+        name: impl Into<String>,
+        executable: &Path,
+        work_dir: PathBuf,
+        input_path: PathBuf,
+        gjf_contents: &str,
+        backend: &str,
+        extra_env: &[(String, String)],
     ) -> Result<u64, JobError> {
         fs::create_dir_all(&work_dir)?;
         if let Some(parent) = input_path.parent() {
@@ -384,6 +637,8 @@ impl JobManager {
         let output_log = work_dir.join(format!("{rpc_job_id}.log"));
         let expected_fchk = work_dir.join(format!("{rpc_job_id}.fchk"));
         let expected_ochk = work_dir.join(format!("{rpc_job_id}.ochk"));
+        let expected_results = work_dir.join(format!("{rpc_job_id}.results.json"));
+        let expected_telemetry = work_dir.join(format!("{rpc_job_id}.telemetry.json"));
 
         let mut proc_cmd = Command::new(executable);
         proc_cmd
@@ -392,6 +647,9 @@ impl JobManager {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        for (k, v) in extra_env {
+            proc_cmd.env(k, v);
+        }
         if let Some(exe_dir) = executable.parent().filter(|p| !p.as_os_str().is_empty()) {
             let mut dirs = vec![exe_dir.to_path_buf()];
             if let Some(existing) = std::env::var_os("PATH") {
@@ -481,10 +739,13 @@ impl JobManager {
             output_path: output_log,
             checkpoint_path: Some(expected_ochk),
             fchk_path: Some(expected_fchk),
+            results_json_path: Some(expected_results),
+            telemetry_json_path: Some(expected_telemetry),
             pid: Some(pid),
             status: JobStatus::Running,
             started_at: Instant::now(),
             elapsed_secs: 0.0,
+            progress: None,
             scf_energies_ha: Vec::new(),
             opt_energies_ha: Vec::new(),
             log_tail: vec!["Submitted via OpenQC-RS JSON-RPC 2.0...".into()],
@@ -589,10 +850,13 @@ impl JobManager {
             output_path: primary_output,
             checkpoint_path: None,
             fchk_path: None,
+            results_json_path: None,
+            telemetry_json_path: None,
             pid: None,
             status: JobStatus::Queued,
             started_at: Instant::now(),
             elapsed_secs: 0.0,
+            progress: None,
             scf_energies_ha: Vec::new(),
             opt_energies_ha: Vec::new(),
             log_tail: vec![
@@ -701,10 +965,13 @@ impl JobManager {
             output_path: primary_output,
             checkpoint_path: None,
             fchk_path: None,
+            results_json_path: None,
+            telemetry_json_path: None,
             pid: None,
             status: JobStatus::Queued,
             started_at: Instant::now(),
             elapsed_secs: 0.0,
+            progress: None,
             scf_energies_ha: Vec::new(),
             opt_energies_ha: Vec::new(),
             log_tail: vec![
@@ -880,10 +1147,13 @@ impl JobManager {
             output_path: summary_log,
             checkpoint_path: None,
             fchk_path: None,
+            results_json_path: None,
+            telemetry_json_path: None,
             pid: None,
             status: JobStatus::Running,
             started_at: Instant::now(),
             elapsed_secs: 0.0,
+            progress: None,
             scf_energies_ha: Vec::new(),
             opt_energies_ha: Vec::new(),
             log_tail: vec![format!(
@@ -939,6 +1209,23 @@ impl JobManager {
                         touched = true;
                         if let Some(rec) = self.jobs.iter_mut().find(|j| j.id == id) {
                             match ev {
+                                RpcStreamEvent::Progress(p) => {
+                                    rec.progress = Some(p);
+                                }
+                                RpcStreamEvent::Stage(msg) => {
+                                    let prev = rec.progress.clone();
+                                    rec.progress = Some(JobProgressInfo {
+                                        stage: msg.clone(),
+                                        stage_index: prev.as_ref().map_or(1, |p| p.stage_index),
+                                        stage_count: prev.as_ref().map_or(1, |p| p.stage_count),
+                                        index: prev.as_ref().map_or(0, |p| p.index),
+                                        total: prev.as_ref().and_then(|p| p.total),
+                                        fraction: None,
+                                        eta_secs: prev.as_ref().and_then(|p| p.eta_secs),
+                                        message: msg.clone(),
+                                    });
+                                    append_job_line(rec, format!("==> {msg}"));
+                                }
                                 RpcStreamEvent::ScfCycle {
                                     step,
                                     energy_ha,
@@ -975,12 +1262,20 @@ impl JobManager {
                                     status,
                                     fchk_path,
                                     checkpoint_path,
+                                    results_json_path,
+                                    telemetry_json_path,
                                 } => {
                                     if fchk_path.is_some() {
                                         rec.fchk_path = fchk_path;
                                     }
                                     if checkpoint_path.is_some() {
                                         rec.checkpoint_path = checkpoint_path;
+                                    }
+                                    if results_json_path.is_some() {
+                                        rec.results_json_path = results_json_path;
+                                    }
+                                    if telemetry_json_path.is_some() {
+                                        rec.telemetry_json_path = telemetry_json_path;
                                     }
                                     *finalized_by_rpc = Some(status);
                                 }
@@ -1344,6 +1639,51 @@ fn parse_openqc_rpc_line(line: &str) -> Option<RpcStreamEvent> {
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
             }),
+            "event.progress" => {
+                let stage = params
+                    .get("stage")
+                    .and_then(Value::as_str)
+                    .unwrap_or("Running")
+                    .to_string();
+                let stage_index = params
+                    .get("stage_index")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(1) as usize;
+                let stage_count = params
+                    .get("stage_count")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(1) as usize;
+                let index = params.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+                let total = params
+                    .get("total")
+                    .and_then(Value::as_u64)
+                    .map(|v| v as usize);
+                let fraction = params.get("fraction").and_then(Value::as_f64);
+                let eta_secs = params.get("eta_secs").and_then(Value::as_f64);
+                let message = params
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                Some(RpcStreamEvent::Progress(JobProgressInfo {
+                    stage,
+                    stage_index,
+                    stage_count,
+                    index,
+                    total,
+                    fraction,
+                    eta_secs,
+                    message,
+                }))
+            }
+            "event.stage" => {
+                let msg = params
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim();
+                (!msg.is_empty()).then(|| RpcStreamEvent::Stage(msg.to_string()))
+            }
             "event.job_finished" => {
                 let st_str = params
                     .get("status")
@@ -1362,10 +1702,30 @@ fn parse_openqc_rpc_line(line: &str) -> Option<RpcStreamEvent> {
                     .get("ochk_path")
                     .and_then(Value::as_str)
                     .map(PathBuf::from);
+                let log_path = params
+                    .get("log_path")
+                    .and_then(Value::as_str)
+                    .map(PathBuf::from);
+                let results_json_path = params
+                    .get("results_path")
+                    .and_then(Value::as_str)
+                    .map(PathBuf::from)
+                    .or_else(|| log_path.as_ref().map(|p| p.with_extension("results.json")));
+                let telemetry_json_path = params
+                    .get("telemetry_path")
+                    .and_then(Value::as_str)
+                    .map(PathBuf::from)
+                    .or_else(|| {
+                        log_path
+                            .as_ref()
+                            .map(|p| p.with_extension("telemetry.json"))
+                    });
                 Some(RpcStreamEvent::Finished {
                     status,
                     fchk_path,
                     checkpoint_path,
+                    results_json_path,
+                    telemetry_json_path,
                 })
             }
             _ => None,
@@ -2019,10 +2379,13 @@ mod tests {
             output_path: log_path.clone(),
             checkpoint_path: None,
             fchk_path: None,
+            results_json_path: None,
+            telemetry_json_path: None,
             pid: None,
             status: JobStatus::Running,
             started_at: Instant::now(),
             elapsed_secs: 0.0,
+            progress: None,
             scf_energies_ha: Vec::new(),
             opt_energies_ha: Vec::new(),
             log_tail: Vec::new(),
@@ -2063,5 +2426,71 @@ mod tests {
         assert_eq!(rec.live_lines[0], "Restarted line");
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parses_event_progress_and_reduces_idle_cancelling_cancelled_states() {
+        let line = r#"{"jsonrpc":"2.0","method":"event.progress","params":{"job_id":"j1","stage":"SCF","stage_index":1,"stage_count":2,"index":4,"total":128,"fraction":0.35,"eta_secs":12.5,"message":"SCF cycle 4"}}"#;
+        let ev = parse_openqc_rpc_line(line).expect("event.progress parsed");
+        let p = match ev {
+            RpcStreamEvent::Progress(p) => p,
+            _ => panic!("expected Progress event"),
+        };
+        assert_eq!(p.stage, "SCF");
+        assert_eq!(p.stage_index, 1);
+        assert_eq!(p.stage_count, 2);
+        assert_eq!(p.index, 4);
+        assert_eq!(p.total, Some(128));
+        assert!((p.fraction.unwrap() - 0.35).abs() < 1e-6);
+
+        let idle = reduce_progress_display(&[]);
+        assert!(idle.is_idle);
+        assert_eq!(idle.phase, ProgressPhase::Idle);
+
+        let dir = PathBuf::from(".");
+        let mut rec = JobRecord {
+            id: 1,
+            name: "h2o".into(),
+            engine_id: "openqc".into(),
+            backend: "local-rpc".into(),
+            external_job_id: Some("h2o_1".into()),
+            parallel_progress: None,
+            work_dir: dir.clone(),
+            input_path: dir.join("h2o.gjf"),
+            output_path: dir.join("h2o_1.log"),
+            checkpoint_path: None,
+            fchk_path: None,
+            results_json_path: None,
+            telemetry_json_path: None,
+            pid: None,
+            status: JobStatus::Running,
+            started_at: Instant::now(),
+            elapsed_secs: 2.5,
+            progress: Some(p),
+            scf_energies_ha: Vec::new(),
+            opt_energies_ha: Vec::new(),
+            log_tail: Vec::new(),
+            live_lines: VecDeque::new(),
+            telemetry_lines: Vec::new(),
+            log_read_offset: 0,
+        };
+        let running = reduce_progress_display(std::slice::from_ref(&rec));
+        assert!(!running.is_idle);
+        assert_eq!(running.phase, ProgressPhase::Running);
+        assert_eq!(running.stage_badge(), "SCF (stage 1 of 2)");
+        assert_eq!(running.count_badge(), "4/128");
+        assert!(running.fraction.is_some());
+
+        rec.status = JobStatus::Cancelling;
+        let cancelling = reduce_progress_display(std::slice::from_ref(&rec));
+        assert!(!cancelling.is_idle);
+        assert_eq!(cancelling.phase, ProgressPhase::Cancelling);
+        assert!(cancelling.fraction.is_none());
+
+        rec.status = JobStatus::Cancelled;
+        let cancelled = reduce_progress_display(std::slice::from_ref(&rec));
+        assert!(cancelled.is_idle);
+        assert_eq!(cancelled.phase, ProgressPhase::Cancelled);
+        assert!(cancelled.message.contains("cancelled"));
     }
 }

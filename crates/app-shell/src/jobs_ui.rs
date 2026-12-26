@@ -11,11 +11,11 @@ use external_engine_adapter::{
     CubegenKind, CubegenQuality, discover_openqc_executable, run_cubegen, run_formchk,
     run_openqc_capabilities, run_openqc_cube,
 };
-use job_manager::JobStatus;
 use job_manager::cluster::{
     CliCommandSpec, ClusterCliConfig, K8sClusterSpec, SlurmClusterSpec, build_kubernetes_job_yaml,
     build_slurm_sbatch_script,
 };
+use job_manager::{JobStatus, ProgressPhase, reduce_progress_display};
 use preferences::AppPreferences;
 
 use crate::WorkbenchState;
@@ -216,6 +216,65 @@ pub fn draw_current_jobs_and_prefs(ui: &mut Ui, state: &mut WorkbenchState) {
 
 fn draw_execution_queue_view(ui: &mut Ui, state: &mut WorkbenchState) {
     let tokens = state.theme_tokens.clone();
+    let prog = reduce_progress_display(&state.job_manager.jobs);
+    Frame::new()
+        .fill(tokens.elevated_surface_bg)
+        .stroke(Stroke::new(1.0, tokens.border_variant))
+        .corner_radius(CornerRadius::same(6))
+        .inner_margin(Margin::symmetric(10, 6))
+        .show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                let (lbl, col) = match prog.phase {
+                    ProgressPhase::Idle => ("Idle", tokens.status_success),
+                    ProgressPhase::Cancelled => ("Cancelled", tokens.status_warning),
+                    ProgressPhase::Cancelling => ("Cancelling...", tokens.status_warning),
+                    ProgressPhase::Queued => ("Queued", tokens.text_muted),
+                    ProgressPhase::Running => ("Running", tokens.status_warning),
+                };
+                zed_status_dot(ui, &tokens, col, lbl);
+                if !prog.is_idle {
+                    ui.label(
+                        RichText::new(prog.stage_badge())
+                            .small()
+                            .strong()
+                            .color(tokens.text_accent),
+                    );
+                    let cnt = prog.count_badge();
+                    if !cnt.is_empty() {
+                        ui.label(RichText::new(cnt).monospace().small().color(tokens.text));
+                    }
+                    let bar = match prog.fraction {
+                        Some(f) => egui::ProgressBar::new(f)
+                            .desired_width(170.0)
+                            .show_percentage(),
+                        None => egui::ProgressBar::new(1.0)
+                            .desired_width(210.0)
+                            .animate(true)
+                            .text(prog.message.clone()),
+                    };
+                    ui.add(bar);
+                    ui.label(
+                        RichText::new(prog.elapsed_eta_text())
+                            .monospace()
+                            .small()
+                            .color(tokens.text_muted),
+                    );
+                } else if prog.phase == ProgressPhase::Cancelled {
+                    ui.label(
+                        RichText::new(&prog.message)
+                            .small()
+                            .color(tokens.status_warning),
+                    );
+                } else {
+                    ui.label(
+                        RichText::new("Idle — no jobs running")
+                            .small()
+                            .color(tokens.text_muted),
+                    );
+                }
+            });
+        });
+    ui.add_space(6.0);
     let frame_count = state
         .active_group()
         .map(|g| g.frames.len())
