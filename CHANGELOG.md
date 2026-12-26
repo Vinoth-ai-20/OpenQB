@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.7] - 2026-12-26
+
+### Added
+
+- Add OpenQC fixtures, headless window tests, E2E probes, and CI checks (Part C)
+
 ## [0.1.6] - 2026-12-26
 
 ### Added

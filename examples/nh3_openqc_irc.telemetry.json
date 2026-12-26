@@ -1,0 +1,68 @@
+{
+  "cost_basis": {
+    "cpu_core_hours_used": 0.0005251736111111111,
+    "disk_gb_read": 0.0,
+    "disk_gb_written": 6.351619958877563e-7,
+    "gpu_hours": 0.0,
+    "peak_ram_gb": 0.03430938720703125,
+    "ram_gb_hours": 9.248521592881944e-8,
+    "requested_vcpus": 12,
+    "vcpu_hours_billed": 0.0010936500000000003,
+    "wall_hours": 0.00009113750000000001
+  },
+  "cpu": {
+    "avg_cores_busy": 5.7624316127950745,
+    "avg_mhz": 3301.0,
+    "core_secs": 1.890625,
+    "efficiency": 0.48020263439958955,
+    "logical_threads": 12,
+    "min_mhz": 3301.0,
+    "model": "AMD Ryzen 5 5600H with Radeon Graphics",
+    "peak_mhz": 3301.0,
+    "physical_cores": 6
+  },
+  "disk": {
+    "read_bytes": 0,
+    "write_bytes": 682
+  },
+  "energy": {
+    "cpu_avg_watts": 25.1177507657843,
+    "cpu_energy_joules": 8.241008437500001,
+    "cpu_peak_watts": 45.0,
+    "cpu_power_source": "ESTIMATED",
+    "gpu_avg_watts": 7.442,
+    "gpu_energy_joules": 0.07442,
+    "gpu_peak_watts": 7.442
+  },
+  "gpu": {
+    "avg_util_pct": 0.0,
+    "driver": "621.47",
+    "name": "NVIDIA GeForce RTX 3050 Laptop GPU",
+    "nvml_available": true,
+    "peak_sm_clock_mhz": 1500.0,
+    "peak_temp_c": 52.0,
+    "peak_vram_used_mb": 131.0,
+    "used_by_job": false,
+    "vram_total_mb": 4096.0
+  },
+  "job": {
+    "backend": "CpuReference",
+    "engine_id": "OpenQC",
+    "id": 1,
+    "name": "Planar NH3 RHF/STO-3G IRC fixture",
+    "requested_nproc": 12,
+    "status": "Completed"
+  },
+  "memory": {
+    "peak_process_ram_mb": 35.1328125,
+    "peak_system_ram_used_mb": 11865.2109375,
+    "ram_gb_hours": 9.248521592881944e-8,
+    "system_ram_total_mb": 31596.05859375
+  },
+  "schema_version": 1,
+  "time": {
+    "samples": 1,
+    "wall_hours": 0.00009113750000000001,
+    "wall_secs": 0.328095
+  }
+}

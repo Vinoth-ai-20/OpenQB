@@ -10,10 +10,13 @@ use std::time::Duration;
 
 use external_engine_adapter::{
     AdapterError, ComputationalEngine, CubegenKind, CubegenQuality, EngineStatus, OpenQcEngine,
-    run_openqc_capabilities, run_openqc_cube,
+    probe_openqc_basis_info, probe_openqc_basis_list, probe_openqc_dispersion,
+    probe_openqc_version, run_openqc_capabilities, run_openqc_cost_estimate, run_openqc_cube,
 };
 use gaussian_io::{GaussianJobSpec, JobTypeSpec, MethodFamily};
-use gaussian_output_parser::{parse_fchk_file, parse_log_file};
+use gaussian_output_parser::{
+    parse_fchk_file, parse_log_file, parse_results_json_file, parse_telemetry_json_file,
+};
 use job_manager::{JobManager, JobStatus};
 use molecular_orbitals::MoDiagram;
 use molecule_core::Element;
@@ -89,6 +92,14 @@ fn openqc_falls_back_gracefully_when_absent_and_roundtrips_live_workbench_pipeli
     let caps = run_openqc_capabilities(&cfg).expect("capabilities probe");
     assert!(!caps.is_empty());
 
+    let ver = probe_openqc_version(&cfg).expect("version probe");
+    assert!(!ver.raw_version.is_empty());
+    let bases = probe_openqc_basis_list(&cfg).expect("basis list probe");
+    assert!(bases.iter().any(|b| b.eq_ignore_ascii_case("STO-3G")));
+    let bsum = probe_openqc_basis_info(&cfg, "STO-3G").expect("basis info summary");
+    assert!(bsum.contains("STO-3G"));
+    let _disp = probe_openqc_dispersion(&cfg).expect("dispersion-info probe");
+
     let group = water_group();
     let spec = GaussianJobSpec {
         job_type: JobTypeSpec::Frequency {
@@ -127,21 +138,58 @@ fn openqc_falls_back_gracefully_when_absent_and_roundtrips_live_workbench_pipeli
         )
         .expect("submit live OpenQC RPC");
 
+    let mut saw_progress = false;
     for _ in 0..400 {
         mgr.poll_updates();
-        if mgr.jobs[0].status != JobStatus::Running {
-            break;
+        if let Some(j) = mgr.jobs.iter().find(|j| j.id == job_id) {
+            if j.progress.is_some() {
+                saw_progress = true;
+            }
+            if j.status != JobStatus::Running {
+                break;
+            }
         }
         std::thread::sleep(Duration::from_millis(50));
     }
 
     let rec = mgr.jobs.iter().find(|j| j.id == job_id).unwrap();
     assert_eq!(rec.status, JobStatus::Completed);
+    if ver.supports_event_progress {
+        assert!(
+            saw_progress || rec.progress.is_some(),
+            "expected event.progress updates"
+        );
+    }
     assert!(
         rec.scf_energies_ha.len() >= 3,
         "expected streamed live SCF cycles"
     );
     assert!(rec.output_path.exists(), "missing .log file");
+    let res_path = rec.results_json_path.as_ref().expect("results_json_path");
+    assert!(res_path.exists(), "missing .results.json file");
+    let tel_path = rec
+        .telemetry_json_path
+        .as_ref()
+        .expect("telemetry_json_path");
+    assert!(tel_path.exists(), "missing .telemetry.json file");
+    let results_data =
+        parse_results_json_file(res_path).expect("parse OpenQC .results.json in OpenQB");
+    assert_eq!(results_data.schema_version, 1);
+    assert!(!results_data.opt_steps.is_empty());
+    assert_eq!(results_data.freq_modes.len(), 3);
+    let _tel_data =
+        parse_telemetry_json_file(tel_path).expect("parse OpenQC .telemetry.json in OpenQB");
+
+    let prices_path = tmp_dir.join("prices.toml");
+    std::fs::write(
+        &prices_path,
+        "currency = \"USD\"\nvcpu_hour = 0.05\nram_gb_hour = 0.01\n",
+    )
+    .unwrap();
+    let est =
+        run_openqc_cost_estimate(&cfg, tel_path, &prices_path).expect("run openqc cost-estimate");
+    assert_eq!(est.currency, "USD");
+    assert!(est.total_cost >= 0.0);
     let fchk_path = rec.fchk_path.as_ref().expect("fchk_path");
     assert!(fchk_path.exists(), "missing .fchk file");
     let ochk_path = rec.checkpoint_path.as_ref().expect("ochk_path");

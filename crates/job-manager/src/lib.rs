@@ -302,6 +302,47 @@ pub struct JobRecord {
     log_read_offset: u64,
 }
 
+impl JobRecord {
+    /// Creates a minimal `JobRecord` for unit/integration reducer checks without spawning processes.
+    #[must_use]
+    pub fn new_synthetic(
+        id: u64,
+        name: impl Into<String>,
+        status: JobStatus,
+        progress: Option<JobProgressInfo>,
+        elapsed_secs: f64,
+    ) -> Self {
+        let p = PathBuf::from(".");
+        let name = name.into();
+        Self {
+            id,
+            external_job_id: Some(format!("{name}_{id}")),
+            name: name.clone(),
+            engine_id: "openqc".into(),
+            backend: "local-rpc".into(),
+            parallel_progress: None,
+            work_dir: p.clone(),
+            input_path: p.join(format!("{name}.gjf")),
+            output_path: p.join(format!("{name}_{id}.log")),
+            checkpoint_path: None,
+            fchk_path: None,
+            results_json_path: None,
+            telemetry_json_path: None,
+            pid: None,
+            status,
+            started_at: Instant::now(),
+            elapsed_secs,
+            progress,
+            scf_energies_ha: Vec::new(),
+            opt_energies_ha: Vec::new(),
+            log_tail: Vec::new(),
+            live_lines: VecDeque::new(),
+            telemetry_lines: Vec::new(),
+            log_read_offset: 0,
+        }
+    }
+}
+
 enum RpcStreamEvent {
     Progress(JobProgressInfo),
     Stage(String),

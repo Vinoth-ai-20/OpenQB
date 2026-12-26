@@ -1,0 +1,293 @@
+{
+  "energy": {
+    "total_energy_ha": -74.96590119229266
+  },
+  "job": {
+    "engine_version": "0.2.44",
+    "n_cycles": 5,
+    "summary": "Normal termination of OpenQC: Opt converged (5 steps, E=-74.965901192293 Eh)"
+  },
+  "payload": {
+    "converged": true,
+    "final_energy_ha": -74.96590119229266,
+    "final_gradient": {
+      "gradient_ha_per_bohr": [
+        [
+          -1.082221092444752e-16,
+          -1.6237011735142914e-15,
+          3.0847023593238987e-6
+        ],
+        [
+          1.534101409323938e-16,
+          9.498458990453429e-7,
+          -1.5423509120982004e-6
+        ],
+        [
+          -4.518803168791622e-17,
+          -9.498458999335213e-7,
+          -1.5423509092116205e-6
+        ]
+      ],
+      "max_abs_component": 3.0847023593238987e-6,
+      "rms_component": 1.3365584234795916e-6
+    },
+    "final_molecule": {
+      "atoms": [
+        {
+          "element": {
+            "atomic_number": 8,
+            "name": "Oxygen",
+            "standard_mass_amu": 15.999,
+            "symbol": "O"
+          },
+          "frozen": false,
+          "mass_amu": 15.999,
+          "nuclear_charge": 8.0,
+          "position_bohr": [
+            0.0,
+            -6.027734814050038e-16,
+            0.2907720668884467
+          ]
+        },
+        {
+          "element": {
+            "atomic_number": 1,
+            "name": "Hydrogen",
+            "standard_mass_amu": 1.008,
+            "symbol": "H"
+          },
+          "frozen": false,
+          "mass_amu": 1.008,
+          "nuclear_charge": 1.0,
+          "position_bohr": [
+            9.27225371822545e-18,
+            1.4325645410998535,
+            -0.9107251139176605
+          ]
+        },
+        {
+          "element": {
+            "atomic_number": 1,
+            "name": "Hydrogen",
+            "standard_mass_amu": 1.008,
+            "symbol": "H"
+          },
+          "frozen": false,
+          "mass_amu": 1.008,
+          "nuclear_charge": 1.0,
+          "position_bohr": [
+            -1.4315414098508774e-17,
+            -1.432564541099853,
+            -0.91072511391766
+          ]
+        }
+      ],
+      "charge": 0,
+      "multiplicity": 1,
+      "name": "Water RHF/STO-3G Opt fixture"
+    },
+    "job": "Opt",
+    "mean_scf_cycles_per_point": 6.666666666666667,
+    "steps": [
+      {
+        "converged": false,
+        "coords_bohr": [
+          [
+            0.0,
+            -1.3080394144342047e-15,
+            0.23585340089563453
+          ],
+          [
+            1.4097247272244886e-17,
+            1.4456560260501345,
+            -0.8832657809212546
+          ],
+          [
+            -1.4433201622553137e-17,
+            -1.4456560260501332,
+            -0.8832657809212536
+          ]
+        ],
+        "energy_ha": -74.96414171149266,
+        "max_disp": 0.06612487365048292,
+        "max_force": 0.04659997481365245,
+        "rms_disp": 0.036733916840255135,
+        "rms_force": 0.0199581433311452,
+        "step": 1
+      },
+      {
+        "converged": false,
+        "coords_bohr": [
+          [
+            0.0,
+            3.1276437237628466e-15,
+            0.2797791674588291
+          ],
+          [
+            1.3906800586023548e-17,
+            1.4498153372584757,
+            -0.9052286642028502
+          ],
+          [
+            -1.447754081801902e-17,
+            -1.4498153372584788,
+            -0.9052286642028526
+          ]
+        ],
+        "energy_ha": -74.9657966669817,
+        "max_disp": 0.04392576656319455,
+        "max_force": 0.004638792929278072,
+        "rms_disp": 0.018039491221274916,
+        "rms_force": 0.0024972100262103864,
+        "step": 2
+      },
+      {
+        "converged": false,
+        "coords_bohr": [
+          [
+            0.0,
+            -1.2043939446101094e-15,
+            0.28879993896494427
+          ],
+          [
+            1.1173685092987553e-17,
+            1.4373551714908015,
+            -0.9097390499559096
+          ],
+          [
+            -1.4356655048884788e-17,
+            -1.4373551714908004,
+            -0.9097390499559085
+          ]
+        ],
+        "energy_ha": -74.96589363026166,
+        "max_disp": 0.012460165767678388,
+        "max_force": 0.001638063854610328,
+        "rms_disp": 0.006932795970876827,
+        "rms_force": 0.0007762763686010919,
+        "step": 3
+      },
+      {
+        "converged": false,
+        "coords_bohr": [
+          [
+            0.0,
+            -1.657839116838593e-16,
+            0.2908383857154018
+          ],
+          [
+            9.27230569225864e-18,
+            1.4325967909398043,
+            -0.9107582733311379
+          ],
+          [
+            -1.431574918899377e-17,
+            -1.4325967909398043,
+            -0.9107582733311377
+          ]
+        ],
+        "energy_ha": -74.96590118690064,
+        "max_disp": 0.004758380550997199,
+        "max_force": 0.0000801887394878964,
+        "rms_disp": 0.0023925177038212416,
+        "rms_force": 0.00003727415360514805,
+        "step": 4
+      },
+      {
+        "converged": true,
+        "coords_bohr": [
+          [
+            0.0,
+            -6.027734814050038e-16,
+            0.2907720668884467
+          ],
+          [
+            9.27225371822545e-18,
+            1.4325645410998535,
+            -0.9107251139176605
+          ],
+          [
+            -1.4315414098508774e-17,
+            -1.432564541099853,
+            -0.91072511391766
+          ]
+        ],
+        "energy_ha": -74.96590119229266,
+        "max_disp": 0.00006631882695512514,
+        "max_force": 3.0847021799858725e-6,
+        "rms_disp": 0.000031050826732203586,
+        "rms_force": 1.3365584234795876e-6,
+        "step": 5
+      }
+    ]
+  },
+  "schema_version": 1,
+  "telemetry": {
+    "cost_basis": {
+      "cpu_core_hours_used": 0.00006944444444444444,
+      "disk_gb_read": 0.0,
+      "disk_gb_written": 4.898756742477417e-6,
+      "gpu_hours": 0.0,
+      "peak_ram_gb": 0.03298187255859375,
+      "ram_gb_hours": 2.8507973162333174e-7,
+      "requested_vcpus": 12,
+      "vcpu_hours_billed": 0.00010372233333333334,
+      "wall_hours": 8.643527777777778e-6
+    },
+    "cpu": {
+      "avg_cores_busy": 8.034270986319243,
+      "avg_mhz": 3301.0,
+      "core_secs": 0.25,
+      "efficiency": 0.6695225821932702,
+      "logical_threads": 12,
+      "min_mhz": 3301.0,
+      "model": "AMD Ryzen 5 5600H with Radeon Graphics",
+      "peak_mhz": 3301.0,
+      "physical_cores": 6
+    },
+    "disk": {
+      "read_bytes": 0,
+      "write_bytes": 5260
+    },
+    "energy": {
+      "cpu_avg_watts": 32.35923876889258,
+      "cpu_energy_joules": 1.0069127249999998,
+      "cpu_peak_watts": 45.0,
+      "cpu_power_source": "ESTIMATED",
+      "gpu_avg_watts": null,
+      "gpu_energy_joules": null,
+      "gpu_peak_watts": null
+    },
+    "gpu": {
+      "avg_util_pct": null,
+      "driver": null,
+      "name": null,
+      "nvml_available": false,
+      "peak_sm_clock_mhz": null,
+      "peak_temp_c": null,
+      "peak_vram_used_mb": null,
+      "used_by_job": false,
+      "vram_total_mb": null
+    },
+    "job": {
+      "backend": "CpuReference",
+      "engine_id": "OpenQC",
+      "id": 1,
+      "name": "Water RHF/STO-3G Opt fixture",
+      "requested_nproc": 12,
+      "status": "Completed"
+    },
+    "memory": {
+      "peak_process_ram_mb": 33.7734375,
+      "peak_system_ram_used_mb": 11852.453125,
+      "ram_gb_hours": 2.8507973162333174e-7,
+      "system_ram_total_mb": 31596.05859375
+    },
+    "schema_version": 1,
+    "time": {
+      "samples": 0,
+      "wall_hours": 8.643527777777778e-6,
+      "wall_secs": 0.0311167
+    }
+  }
+}
