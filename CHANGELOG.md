@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.3] - 2026-12-26
+
+### Added
+
+- Add OpenQC integration audit report (PART A)
+
 ## [0.1.2] - 2026-12-26
 
 ### Added
