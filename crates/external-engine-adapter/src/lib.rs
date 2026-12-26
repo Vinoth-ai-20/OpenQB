@@ -379,6 +379,16 @@ impl ComputationalEngine for OpenQcEngine {
             .filter(|s| !s.is_empty())
             .unwrap_or("auto");
 
+        let mut env = Vec::new();
+        if let Some(d3) = cfg
+            .openqc_dftd3_lib
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            env.push(("OPENQC_DFTD3_LIB".into(), d3.to_string()));
+        }
+
         let mut env_prepend_paths = Vec::new();
         if let Some(parent) = exe.parent().filter(|p| !p.as_os_str().is_empty()) {
             push_runtime_lib_paths(&mut env_prepend_paths, parent);
@@ -399,7 +409,7 @@ impl ComputationalEngine for OpenQcEngine {
                 ochk_path.to_string_lossy().into_owned(),
             ],
             work_dir: work_dir.to_path_buf(),
-            env: Vec::new(),
+            env,
             env_prepend_paths,
             stdin_input_path: None,
             stdout_log_path: output_log.to_path_buf(),
@@ -1183,6 +1193,387 @@ pub fn run_openqc_cost_estimate(
     }
 }
 
+/// Supported SMD solvents matching OpenQC's SMD descriptor table.
+pub const OPENQC_SMD_SOLVENTS: &[&str] = &[
+    "water",
+    "methanol",
+    "ethanol",
+    "acetonitrile",
+    "dmso",
+    "thf",
+    "acetone",
+    "dichloromethane",
+    "chloroform",
+    "toluene",
+    "benzene",
+    "cyclohexane",
+    "n-hexane",
+    "dmf",
+];
+
+/// Validates `spec` against OpenQC's SCRF solvation guards (`ensure_scrf_supported`).
+/// Returns `Some(reason)` if the current job/method/solvent combination violates OpenQC's rules.
+#[must_use]
+pub fn validate_openqc_scrf(spec: &GaussianJobSpec) -> Option<String> {
+    if spec.solvation.model == SolvationModel::None {
+        return None;
+    }
+    if spec.solvation.model == SolvationModel::Onsager {
+        return Some(
+            "OpenQC supports CPCM, IEFPCM, COSMO, and SMD (Onsager is not supported).".into(),
+        );
+    }
+    if matches!(spec.job_type, JobTypeSpec::Nmr { .. }) {
+        return Some("SCRF solvation with NMR shielding is not supported in OpenQC.".into());
+    }
+    match spec.method.family {
+        MethodFamily::Mp2 => {
+            return Some("SCRF solvation with MP2 is not supported in OpenQC.".into());
+        }
+        MethodFamily::CcsdT => {
+            return Some("SCRF solvation with CCSD/CCSD(T) is not supported in OpenQC.".into());
+        }
+        MethodFamily::SemiEmpirical | MethodFamily::Mechanics => {
+            return Some(
+                "SCRF solvation is only supported for RHF/UHF/ROHF/DFT methods in OpenQC.".into(),
+            );
+        }
+        MethodFamily::Hf | MethodFamily::Dft => {}
+    }
+    match spec.method.excited_state {
+        ExcitedStateKind::Cis { .. } => {
+            return Some("SCRF solvation with CIS is not supported in OpenQC.".into());
+        }
+        ExcitedStateKind::TdDft { .. } => {
+            return Some("SCRF solvation with TD-DFT is not supported in OpenQC.".into());
+        }
+        ExcitedStateKind::GroundState => {}
+    }
+    if spec.solvation.model == SolvationModel::Smd {
+        let low = spec.solvation.solvent.trim().to_ascii_lowercase();
+        if low.is_empty() || !OPENQC_SMD_SOLVENTS.contains(&low.as_str()) {
+            return Some(format!(
+                "SMD solvent '{}' is not in OpenQC's SMD table ({}).",
+                spec.solvation.solvent.trim(),
+                OPENQC_SMD_SOLVENTS.join(", ")
+            ));
+        }
+        if !matches!(spec.job_type, JobTypeSpec::Energy) {
+            return Some(
+                "OpenQC SMD nuclear gradients are not supported yet; use SinglePoint Energy with SMD.".into(),
+            );
+        }
+    }
+    None
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenQcVersionStatus {
+    pub raw_version: String,
+    pub semver: Option<(u64, u64, u64)>,
+    pub supports_event_progress: bool,
+    pub warning: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct OpenQcDispersionStatus {
+    pub found: bool,
+    pub library_path: Option<String>,
+    pub status_lines: Vec<String>,
+    pub tooltip: String,
+}
+
+#[must_use]
+pub fn parse_openqc_version_triple(raw: &str) -> Option<(u64, u64, u64)> {
+    for tok in raw.split_whitespace() {
+        let clean = tok
+            .trim_start_matches('v')
+            .trim_matches(|c: char| !c.is_ascii_digit() && c != '.');
+        let parts: Vec<&str> = clean.split('.').collect();
+        if parts.len() == 3
+            && let (Ok(ma), Ok(mi), Ok(pa)) = (
+                parts[0].parse::<u64>(),
+                parts[1].parse::<u64>(),
+                parts[2].parse::<u64>(),
+            )
+        {
+            return Some((ma, mi, pa));
+        }
+    }
+    None
+}
+
+#[must_use]
+pub fn evaluate_openqc_version(
+    version_text: &str,
+    rpc_engine_info_json: Option<&serde_json::Value>,
+) -> OpenQcVersionStatus {
+    let raw_version = version_text.trim().to_string();
+    let semver = parse_openqc_version_triple(&raw_version);
+    let meets_min = semver.is_some_and(|v| v >= (0, 2, 4));
+    let explicit_events_missing = rpc_engine_info_json
+        .and_then(|v| v.get("result"))
+        .and_then(|r| r.get("events"))
+        .and_then(|e| e.as_array())
+        .is_some_and(|arr| !arr.iter().any(|x| x.as_str() == Some("event.progress")));
+    let supports_event_progress = meets_min && !explicit_events_missing;
+    let warning = if !meets_min {
+        Some(format!(
+            "Detected OpenQC '{}' is older than 0.2.4; live `event.progress` and `results.json` integration require OpenQC >= 0.2.4.",
+            if raw_version.is_empty() {
+                "unknown"
+            } else {
+                &raw_version
+            }
+        ))
+    } else if explicit_events_missing {
+        Some(format!(
+            "Detected OpenQC '{}' does not advertise `event.progress`; progress bars will fall back to log/cycle updates.",
+            raw_version
+        ))
+    } else {
+        None
+    };
+    OpenQcVersionStatus {
+        raw_version,
+        semver,
+        supports_event_progress,
+        warning,
+    }
+}
+
+fn configure_openqc_d3_env(cmd: &mut Command, cfg: &ExternalEnginePreferences) {
+    if let Some(d3) = cfg
+        .openqc_dftd3_lib
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        cmd.env("OPENQC_DFTD3_LIB", d3);
+    }
+}
+
+fn openqc_cli_exe(cfg: &ExternalEnginePreferences) -> Result<PathBuf, AdapterError> {
+    resolve_openqc_cli_executable(cfg.openqc_executable.as_deref()).ok_or_else(|| {
+        match cfg
+            .openqc_executable
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(raw) => AdapterError::MissingExecutable(PathBuf::from(raw)),
+            None => AdapterError::NotConfigured("OpenQC-RS (openqc)"),
+        }
+    })
+}
+
+/// Probes `openqc --version` and RPC `engine.info` to warn when OpenQC is `< 0.2.4` or lacks `event.progress`.
+pub fn probe_openqc_version(
+    cfg: &ExternalEnginePreferences,
+) -> Result<OpenQcVersionStatus, AdapterError> {
+    use std::io::Write as _;
+    use std::process::Stdio;
+
+    let exe = openqc_cli_exe(cfg)?;
+    let ver_out = hidden_command(&exe).arg("--version").output()?;
+    let version_text = if ver_out.stdout.is_empty() {
+        String::from_utf8_lossy(&ver_out.stderr).into_owned()
+    } else {
+        String::from_utf8_lossy(&ver_out.stdout).into_owned()
+    };
+
+    let mut rpc_info_json: Option<serde_json::Value> = None;
+    let mut rpc_cmd = hidden_command(&exe);
+    rpc_cmd
+        .arg("--rpc")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    if let Ok(mut child) = rpc_cmd.spawn() {
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = writeln!(
+                stdin,
+                r#"{{"jsonrpc":"2.0","id":1,"method":"engine.info"}}"#
+            );
+        }
+        if let Ok(out) = child.wait_with_output() {
+            let txt = String::from_utf8_lossy(&out.stdout);
+            for line in txt.lines() {
+                if let Ok(val) = serde_json::from_str::<serde_json::Value>(line.trim())
+                    && val.get("result").is_some()
+                {
+                    rpc_info_json = Some(val);
+                    break;
+                }
+            }
+        }
+    }
+    Ok(evaluate_openqc_version(
+        &version_text,
+        rpc_info_json.as_ref(),
+    ))
+}
+
+/// Parses `openqc dispersion-info` output lines into `OpenQcDispersionStatus`.
+#[must_use]
+pub fn parse_openqc_dispersion_output(text: &str) -> OpenQcDispersionStatus {
+    let status_lines: Vec<String> = text
+        .lines()
+        .map(str::trim_end)
+        .filter(|l| !l.trim().is_empty())
+        .map(str::to_string)
+        .collect();
+    let found = status_lines
+        .iter()
+        .any(|l| l.contains("s-dftd3 status: FOUND"));
+    let library_path = status_lines.iter().find_map(|l| {
+        l.trim()
+            .strip_prefix("Library path:")
+            .map(|s| s.trim().to_string())
+    });
+    let tooltip = if found {
+        library_path.as_ref().map_or_else(
+            || "s-dftd3 loaded via openqc dispersion-info".into(),
+            |p| format!("s-dftd3 ready: {p}"),
+        )
+    } else {
+        let hint = status_lines.first().cloned().unwrap_or_else(|| {
+            "s-dftd3 shared library not found by `openqc dispersion-info`.".into()
+        });
+        format!(
+            "{hint}\nConfigure OPENQC_DFTD3_LIB in Settings -> External Engines (e.g. libs-dftd3-1.dll / libs-dftd3.so)."
+        )
+    };
+    OpenQcDispersionStatus {
+        found,
+        library_path,
+        status_lines,
+        tooltip,
+    }
+}
+
+/// Invokes `openqc dispersion-info` with configured `OPENQC_DFTD3_LIB`.
+pub fn probe_openqc_dispersion(
+    cfg: &ExternalEnginePreferences,
+) -> Result<OpenQcDispersionStatus, AdapterError> {
+    let exe = openqc_cli_exe(cfg)?;
+    let mut cmd = hidden_command(&exe);
+    cmd.arg("dispersion-info");
+    configure_openqc_d3_env(&mut cmd, cfg);
+    let output = cmd.output()?;
+    let mut combined = String::from_utf8_lossy(&output.stdout).into_owned();
+    if !output.stderr.is_empty() {
+        if !combined.is_empty() && !combined.ends_with('\n') {
+            combined.push('\n');
+        }
+        combined.push_str(&String::from_utf8_lossy(&output.stderr));
+    }
+    Ok(parse_openqc_dispersion_output(&combined))
+}
+
+/// Extracts supported basis names from `openqc basis-info` diagnostic output (`(supported: ...)`),
+/// preserving nested parentheses and commas inside basis names such as `6-31G(d,p)`.
+#[must_use]
+pub fn parse_openqc_basis_list_from_output(text: &str) -> Vec<String> {
+    let Some(start) = text.find("(supported:") else {
+        return Vec::new();
+    };
+    let rest = &text[start + "(supported:".len()..];
+    let mut depth = 1usize;
+    let mut current = String::new();
+    let mut bases = Vec::new();
+    for ch in rest.chars() {
+        match ch {
+            '(' => {
+                depth += 1;
+                current.push(ch);
+            }
+            ')' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    break;
+                }
+                current.push(ch);
+            }
+            ',' if depth == 1 => {
+                let t = current.trim();
+                if !t.is_empty() {
+                    bases.push(t.to_string());
+                }
+                current.clear();
+            }
+            _ => current.push(ch),
+        }
+    }
+    let tail = current.trim();
+    if !tail.is_empty() {
+        bases.push(tail.to_string());
+    }
+    bases
+}
+
+/// Queries the basis set catalog via `openqc basis-info` (falling back to `capabilities --json`).
+pub fn probe_openqc_basis_list(
+    cfg: &ExternalEnginePreferences,
+) -> Result<Vec<String>, AdapterError> {
+    let exe = openqc_cli_exe(cfg)?;
+    let out = hidden_command(&exe)
+        .args(["basis-info", "__openqb_catalog__"])
+        .output()?;
+    let combined = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let mut bases = parse_openqc_basis_list_from_output(&combined);
+    if !bases.is_empty() {
+        return Ok(bases);
+    }
+
+    // Fallback to `capabilities --json` basis_sets if `basis-info` omits the supported list.
+    let cap_out = hidden_command(&exe)
+        .args(["capabilities", "--json"])
+        .output()?;
+    if cap_out.status.success()
+        && let Ok(val) = serde_json::from_slice::<serde_json::Value>(&cap_out.stdout)
+        && let Some(arr) = val.get("basis_sets").and_then(|v| v.as_array())
+    {
+        bases = arr
+            .iter()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect();
+    }
+    Ok(bases)
+}
+
+/// Queries `openqc basis-info <name>` summary lines for a selected basis set.
+pub fn probe_openqc_basis_info(
+    cfg: &ExternalEnginePreferences,
+    basis_name: &str,
+) -> Result<String, AdapterError> {
+    let exe = openqc_cli_exe(cfg)?;
+    let trimmed = basis_name.trim();
+    if trimmed.is_empty() {
+        return Err(AdapterError::UtilityFailed {
+            tool: "openqc basis-info",
+            code: None,
+            stderr: "empty basis set name".into(),
+        });
+    }
+    let output = hidden_command(&exe)
+        .args(["basis-info", trimmed])
+        .output()?;
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    } else {
+        Err(AdapterError::UtilityFailed {
+            tool: "openqc basis-info",
+            code: output.status.code(),
+            stderr: String::from_utf8_lossy(&output.stderr).trim().to_string(),
+        })
+    }
+}
+
 /// Invoke `openqc cube` on a native `.ochk` checkpoint to generate an MO, Density, or Spin `.cub` file.
 pub fn run_openqc_cube(
     cfg: &ExternalEnginePreferences,
@@ -1512,5 +1903,56 @@ mod tests {
         assert_eq!(cfg.gaussian_executable.as_deref(), cli_g09.to_str());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn validates_openqc_version_scrf_guards_basis_and_dispersion_parsing() {
+        let old = evaluate_openqc_version("openqc 0.2.3", None);
+        assert!(!old.supports_event_progress);
+        assert!(old.warning.unwrap().contains("0.2.4"));
+
+        let modern = evaluate_openqc_version("openqc 0.2.43", None);
+        assert_eq!(modern.semver, Some((0, 2, 43)));
+        assert!(modern.supports_event_progress);
+        assert!(modern.warning.is_none());
+
+        let no_ev = evaluate_openqc_version(
+            "openqc 0.2.5",
+            Some(&serde_json::json!({"result": {"events": ["event.scf_cycle"]}})),
+        );
+        assert!(!no_ev.supports_event_progress);
+        assert!(no_ev.warning.unwrap().contains("event.progress"));
+
+        let d3_yes = parse_openqc_dispersion_output(
+            "s-dftd3 status: FOUND\nLibrary path: /usr/lib/libs-dftd3.so.1\n",
+        );
+        assert!(d3_yes.found);
+        assert_eq!(
+            d3_yes.library_path.as_deref(),
+            Some("/usr/lib/libs-dftd3.so.1")
+        );
+
+        let d3_no =
+            parse_openqc_dispersion_output("s-dftd3 status: NOT FOUND\nSet OPENQC_DFTD3_LIB");
+        assert!(!d3_no.found);
+        assert!(d3_no.tooltip.contains("OPENQC_DFTD3_LIB"));
+
+        let bases = parse_openqc_basis_list_from_output(
+            "invalid basis: (supported: STO-3G, 6-31G(d), 6-31G(d,p), def2-TZVP, LANL2DZ)",
+        );
+        assert_eq!(
+            bases,
+            vec!["STO-3G", "6-31G(d)", "6-31G(d,p)", "def2-TZVP", "LANL2DZ"]
+        );
+
+        let mut spec = GaussianJobSpec::default();
+        spec.solvation.model = SolvationModel::Smd;
+        spec.solvation.solvent = "Water".into();
+        // Default Optimization + SMD is blocked by OpenQC gradient guard:
+        assert!(validate_openqc_scrf(&spec).is_some());
+        spec.job_type = JobTypeSpec::Energy;
+        assert!(validate_openqc_scrf(&spec).is_none());
+        spec.solvation.solvent = "UnknownSolventXYZ".into();
+        assert!(validate_openqc_scrf(&spec).is_some());
     }
 }

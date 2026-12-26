@@ -2,6 +2,7 @@
 //! `Building & Clean`, `External Engines`, `Calculation Defaults`), persisted to TOML.
 
 use egui::{CornerRadius, Frame, Margin, RichText, Stroke, Ui};
+use external_engine_adapter::{probe_openqc_dispersion, probe_openqc_version};
 use preferences::{AppPreferences, DisplayStyle, ThemeMode, UiDensity};
 
 use crate::WorkbenchState;
@@ -567,6 +568,7 @@ fn draw_external_engines(ui: &mut Ui, state: &mut WorkbenchState, tokens: &ZedTo
                 .show(ui, |ui| {
                     for (lbl, field, is_dir) in [
                         ("OpenQC-RS (openqc):", &mut cfg.openqc_executable, false),
+                        ("OPENQC_DFTD3_LIB:", &mut cfg.openqc_dftd3_lib, false),
                         (
                             "Gaussian (external; not included):",
                             &mut cfg.gaussian_executable,
@@ -620,5 +622,60 @@ fn draw_external_engines(ui: &mut Ui, state: &mut WorkbenchState, tokens: &ZedTo
                         ui.end_row();
                     }
                 });
+
+            ui.add_space(10.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.strong("OpenQC Runtime & Dispersion Status (`openqc dispersion-info`)");
+                if zed_pill(ui, tokens, false, "Refresh dispersion-info", None).clicked() {
+                    state.calc_setup_ui.invalidate_openqc_probes();
+                }
+            });
+            state
+                .calc_setup_ui
+                .ensure_openqc_probes(&state.prefs.external_engines);
+
+            if let Some(ref vstat) = state.calc_setup_ui.openqc_version {
+                if let Some(ref warn) = vstat.warning {
+                    ui.colored_label(tokens.status_warning, warn);
+                } else {
+                    ui.label(
+                        RichText::new(format!("Version: {}", vstat.raw_version))
+                            .small()
+                            .color(tokens.status_success),
+                    );
+                }
+            }
+
+            if let Some(ref disp) = state.calc_setup_ui.openqc_dispersion {
+                let d_col = if disp.found {
+                    tokens.status_success
+                } else {
+                    tokens.status_warning
+                };
+                for line in &disp.status_lines {
+                    ui.label(RichText::new(line).monospace().small().color(d_col));
+                }
+            } else {
+                let preview = probe_openqc_dispersion(&state.prefs.external_engines);
+                match preview {
+                    Ok(d) => {
+                        for line in &d.status_lines {
+                            ui.label(RichText::new(line).monospace().small());
+                        }
+                    }
+                    Err(e) => {
+                        ui.label(
+                            RichText::new(format!("OpenQC dispersion-info unavailable: {e}"))
+                                .small()
+                                .color(tokens.text_muted),
+                        );
+                    }
+                }
+                if let Ok(v) = probe_openqc_version(&state.prefs.external_engines)
+                    && let Some(warn) = v.warning
+                {
+                    ui.colored_label(tokens.status_warning, warn);
+                }
+            }
         });
 }

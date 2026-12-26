@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.6] - 2026-12-26
+
+### Added
+
+- Add OpenQC job-setup probes/guards and OPENQC_DFTD3_LIB settings UI (B5-B6)
+
 ## [0.1.5] - 2026-12-26
 
 ### Added

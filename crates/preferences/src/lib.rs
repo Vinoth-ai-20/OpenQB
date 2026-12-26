@@ -168,6 +168,8 @@ pub struct ExternalEnginePreferences {
     pub openqc_executable: Option<String>,
     #[serde(default)]
     pub openqc_backend: Option<String>,
+    #[serde(default)]
+    pub openqc_dftd3_lib: Option<String>,
     pub gauss_exedir: Option<String>,
     pub scratch_dir: Option<String>,
 }

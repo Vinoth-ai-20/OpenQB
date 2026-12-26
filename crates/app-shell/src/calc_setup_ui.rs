@@ -8,7 +8,9 @@ use crate::icons::{Icon, zed_icon_pill};
 use crate::zed_widgets::{zed_pill, zed_status_dot};
 use egui::{Color32, CornerRadius, Frame, Margin, RichText, Stroke, Ui};
 use external_engine_adapter::{
-    ComputationalEngine, EngineStatus, GaussianEngine, OpenQcEngine, OrcaEngine,
+    ComputationalEngine, EngineStatus, GaussianEngine, OPENQC_SMD_SOLVENTS, OpenQcDispersionStatus,
+    OpenQcEngine, OpenQcVersionStatus, OrcaEngine, probe_openqc_basis_info,
+    probe_openqc_basis_list, probe_openqc_dispersion, probe_openqc_version, validate_openqc_scrf,
 };
 use gaussian_io::{
     DispersionModel, EspChargeMethod, ExcitedStateKind, GaussianJobSpec, GuessMode, IrcDirection,
@@ -41,6 +43,12 @@ pub struct CalcSetupUiState {
     pub job_stem: String,
     pub work_dir: String,
     pub new_scheme_name: String,
+    pub openqc_probe_key: Option<(Option<String>, Option<String>)>,
+    pub openqc_basis_sets: Vec<String>,
+    pub openqc_basis_summary_key: Option<String>,
+    pub openqc_basis_summary: Option<String>,
+    pub openqc_dispersion: Option<OpenQcDispersionStatus>,
+    pub openqc_version: Option<OpenQcVersionStatus>,
 }
 
 impl Default for CalcSetupUiState {
@@ -59,7 +67,49 @@ impl Default for CalcSetupUiState {
             job_stem: "calc_job".into(),
             work_dir,
             new_scheme_name: "Custom DFT Opt+Freq".into(),
+            openqc_probe_key: None,
+            openqc_basis_sets: Vec::new(),
+            openqc_basis_summary_key: None,
+            openqc_basis_summary: None,
+            openqc_dispersion: None,
+            openqc_version: None,
         }
+    }
+}
+
+impl CalcSetupUiState {
+    pub fn invalidate_openqc_probes(&mut self) {
+        self.openqc_probe_key = None;
+        self.openqc_basis_summary_key = None;
+    }
+
+    pub fn ensure_openqc_probes(&mut self, cfg: &preferences::ExternalEnginePreferences) {
+        let key = (cfg.openqc_executable.clone(), cfg.openqc_dftd3_lib.clone());
+        if self.openqc_probe_key.as_ref() == Some(&key) {
+            return;
+        }
+        self.openqc_probe_key = Some(key);
+        if !matches!(
+            OpenQcEngine.probe_installation(cfg),
+            EngineStatus::Available { .. }
+        ) {
+            self.openqc_basis_sets.clear();
+            self.openqc_dispersion = None;
+            self.openqc_version = None;
+            return;
+        }
+        self.openqc_basis_sets = probe_openqc_basis_list(cfg).unwrap_or_default();
+        self.openqc_dispersion = probe_openqc_dispersion(cfg).ok();
+        self.openqc_version = probe_openqc_version(cfg).ok();
+    }
+
+    pub fn ensure_openqc_basis_summary(&mut self, cfg: &preferences::ExternalEnginePreferences) {
+        let b = self.spec.method.basis_set.trim().to_string();
+        if b.is_empty() || self.openqc_basis_summary_key.as_ref() == Some(&b) {
+            return;
+        }
+        self.openqc_basis_summary_key = Some(b.clone());
+        self.openqc_basis_summary = probe_openqc_basis_info(cfg, &b).ok();
     }
 }
 
@@ -301,6 +351,24 @@ pub fn submit_calc_setup(state: &mut WorkbenchState, target: ComputeTargetKind, 
     let chk_path = generated.checkpoint_filename.map(|c| work_dir.join(c));
 
     if engine.id() == "openqc" {
+        if let Some(scrf_err) = validate_openqc_scrf(&state.calc_setup_ui.spec) {
+            state.status_message = format!("OpenQC SCRF guard: {scrf_err}");
+            return;
+        }
+        state
+            .calc_setup_ui
+            .ensure_openqc_probes(&state.prefs.external_engines);
+        if state.calc_setup_ui.spec.method.dispersion != DispersionModel::None
+            && !state
+                .calc_setup_ui
+                .openqc_dispersion
+                .as_ref()
+                .is_some_and(|d| d.found)
+        {
+            state.status_message =
+                "OpenQC dispersion blocked: s-dftd3 not found via `openqc dispersion-info`.".into();
+            return;
+        }
         match OpenQcEngine.probe_installation(&state.prefs.external_engines) {
             EngineStatus::Available { executable } => {
                 let backend = state
@@ -312,13 +380,25 @@ pub fn submit_calc_setup(state: &mut WorkbenchState, target: ComputeTargetKind, 
                     .filter(|s| !s.is_empty())
                     .unwrap_or("auto")
                     .to_string();
-                match state.job_manager.submit_openqc_rpc(
+                let mut extra_env = Vec::new();
+                if let Some(d3) = state
+                    .prefs
+                    .external_engines
+                    .openqc_dftd3_lib
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    extra_env.push(("OPENQC_DFTD3_LIB".to_string(), d3.to_string()));
+                }
+                match state.job_manager.submit_openqc_rpc_with_env(
                     &stem,
                     &executable,
                     work_dir,
                     input_path,
                     &generated.contents,
                     &backend,
+                    &extra_env,
                 ) {
                     Ok(id) => {
                         state.jobs_ui.selected_job_id = Some(id);
@@ -388,6 +468,14 @@ pub fn draw_calc_setup(ui: &mut Ui, state: &mut WorkbenchState) {
     let engine_idx = state.calc_setup_ui.engine_idx.min(2);
     let engine = engines[engine_idx];
     let probe = engine.probe_installation(&state.prefs.external_engines);
+    if engine_idx == 2 {
+        state
+            .calc_setup_ui
+            .ensure_openqc_probes(&state.prefs.external_engines);
+        state
+            .calc_setup_ui
+            .ensure_openqc_basis_summary(&state.prefs.external_engines);
+    }
     let frame_count = state.active_group().map(|g| g.frames.len()).unwrap_or(1);
 
     // Unified Zed Top Engine & Dispatch Bar
@@ -460,6 +548,26 @@ pub fn draw_calc_setup(ui: &mut Ui, state: &mut WorkbenchState) {
 
     ui.add_space(6.0);
 
+    if engine_idx == 2
+        && let Some(ref vstat) = state.calc_setup_ui.openqc_version
+        && let Some(ref warn) = vstat.warning
+    {
+        Frame::new()
+            .fill(tokens.toolbar_bg)
+            .stroke(Stroke::new(1.0, tokens.status_warning))
+            .corner_radius(CornerRadius::same(6))
+            .inner_margin(Margin::symmetric(10, 6))
+            .show(ui, |ui| {
+                ui.label(
+                    RichText::new(warn)
+                        .small()
+                        .strong()
+                        .color(tokens.status_warning),
+                );
+            });
+        ui.add_space(6.0);
+    }
+
     let avail_w = ui.available_width();
     let avail_h = ui.available_height().max(420.0);
     let left_w = (avail_w * 0.57).max(360.0);
@@ -527,6 +635,44 @@ pub fn draw_calc_setup(ui: &mut Ui, state: &mut WorkbenchState) {
                                     {
                                         state.calc_setup_ui.work_dir =
                                             dir.to_string_lossy().into_owned();
+                                    }
+                                });
+                                ui.end_row();
+
+                                ui.label("Resources:");
+                                ui.horizontal_wrapped(|ui| {
+                                    let mut mem_str = state
+                                        .calc_setup_ui
+                                        .spec
+                                        .link0
+                                        .mem
+                                        .clone()
+                                        .unwrap_or_default();
+                                    ui.label(
+                                        RichText::new("Mem:").small().color(tokens.text_muted),
+                                    );
+                                    if ui
+                                        .add(
+                                            egui::TextEdit::singleline(&mut mem_str)
+                                                .desired_width(72.0)
+                                                .hint_text("512MB"),
+                                        )
+                                        .changed()
+                                    {
+                                        state.calc_setup_ui.spec.link0.mem =
+                                            (!mem_str.trim().is_empty()).then_some(mem_str);
+                                    }
+                                    ui.separator();
+                                    ui.label(
+                                        RichText::new("Threads:").small().color(tokens.text_muted),
+                                    );
+                                    let mut nproc =
+                                        state.calc_setup_ui.spec.link0.nprocshared.unwrap_or(1);
+                                    if ui
+                                        .add(egui::DragValue::new(&mut nproc).range(1..=128))
+                                        .changed()
+                                    {
+                                        state.calc_setup_ui.spec.link0.nprocshared = Some(nproc);
                                     }
                                 });
                                 ui.end_row();
@@ -942,9 +1088,35 @@ fn draw_method_tab(ui: &mut Ui, state: &mut WorkbenchState) {
 
             ui.label("Basis Set:");
             ui.horizontal_wrapped(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut m.basis_set).desired_width(110.0));
-                for basis in ["STO-3G", "6-31G(d)", "6-311+G(d,p)", "Def2TZVP", "cc-pVTZ"] {
-                    if zed_pill(ui, &tokens, m.basis_set == basis, basis, None).clicked() {
+                let is_openqc = state.calc_setup_ui.engine_idx == 2;
+                let probe_basis = state.calc_setup_ui.openqc_basis_sets.clone();
+                if is_openqc && !probe_basis.is_empty() {
+                    let current = m.basis_set.clone();
+                    let resp = egui::ComboBox::from_id_salt("openqc_basis_combo")
+                        .selected_text(&current)
+                        .show_ui(ui, |ui| {
+                            for b in &probe_basis {
+                                if ui.selectable_value(&mut m.basis_set, b.clone(), b).clicked() {
+                                    state.status_message = format!("Selected basis set {b}");
+                                }
+                            }
+                        });
+                    if let Some(ref info_txt) = state.calc_setup_ui.openqc_basis_summary {
+                        resp.response.on_hover_text(info_txt);
+                    }
+                } else {
+                    ui.add(egui::TextEdit::singleline(&mut m.basis_set).desired_width(110.0));
+                }
+                for basis in ["STO-3G", "6-31G(d)", "6-311+G(d,p)", "def2-SVP", "def2-TZVP"] {
+                    if zed_pill(
+                        ui,
+                        &tokens,
+                        m.basis_set.eq_ignore_ascii_case(basis),
+                        basis,
+                        None,
+                    )
+                    .clicked()
+                    {
                         m.basis_set = basis.into();
                     }
                 }
@@ -954,24 +1126,57 @@ fn draw_method_tab(ui: &mut Ui, state: &mut WorkbenchState) {
             ui.label("Dispersion:");
             ui.horizontal_wrapped(|ui| {
                 let is_openqc = state.calc_setup_ui.engine_idx == 2;
-                if is_openqc && m.dispersion == DispersionModel::Gd3Bj {
-                    m.dispersion = DispersionModel::None;
-                }
-                for (d, lbl) in [
-                    (DispersionModel::None, "None"),
-                    (DispersionModel::Gd3, "GD3"),
-                    (DispersionModel::Gd3Bj, "GD3BJ"),
-                ] {
-                    if is_openqc && d == DispersionModel::Gd3Bj {
-                        ui.add_enabled_ui(false, |ui| {
-                            let _ = zed_pill(ui, &tokens, false, lbl, None);
-                        })
-                        .response
-                        .on_disabled_hover_text(
-                            "D3(BJ) is not available in OpenQC in this release",
+                if is_openqc {
+                    let d3_ok = state
+                        .calc_setup_ui
+                        .openqc_dispersion
+                        .as_ref()
+                        .is_some_and(|d| d.found);
+                    let d3_tip = state
+                        .calc_setup_ui
+                        .openqc_dispersion
+                        .as_ref()
+                        .map_or_else(
+                            || {
+                                "Run OpenQC detection or set OPENQC_DFTD3_LIB in Settings -> External Engines."
+                                    .to_string()
+                            },
+                            |d| d.tooltip.clone(),
                         );
-                    } else if zed_pill(ui, &tokens, m.dispersion == d, lbl, None).clicked() {
-                        m.dispersion = d;
+                    if !d3_ok && m.dispersion != DispersionModel::None {
+                        m.dispersion = DispersionModel::None;
+                    }
+                    let mut use_d3 = m.dispersion != DispersionModel::None;
+                    let chk_resp = ui
+                        .add_enabled(d3_ok, egui::Checkbox::new(&mut use_d3, "Empirical Dispersion (s-dftd3)"))
+                        .on_hover_text(&d3_tip)
+                        .on_disabled_hover_text(&d3_tip);
+                    if chk_resp.changed() {
+                        m.dispersion = if use_d3 {
+                            DispersionModel::Gd3Bj
+                        } else {
+                            DispersionModel::None
+                        };
+                    }
+                    if d3_ok && use_d3 {
+                        for (d, lbl) in [
+                            (DispersionModel::Gd3Bj, "D3(BJ)"),
+                            (DispersionModel::Gd3, "D3(0)"),
+                        ] {
+                            if zed_pill(ui, &tokens, m.dispersion == d, lbl, None).clicked() {
+                                m.dispersion = d;
+                            }
+                        }
+                    }
+                } else {
+                    for (d, lbl) in [
+                        (DispersionModel::None, "None"),
+                        (DispersionModel::Gd3, "GD3"),
+                        (DispersionModel::Gd3Bj, "GD3BJ"),
+                    ] {
+                        if zed_pill(ui, &tokens, m.dispersion == d, lbl, None).clicked() {
+                            m.dispersion = d;
+                        }
                     }
                 }
                 ui.separator();
@@ -1199,6 +1404,7 @@ fn draw_nbo_pop_tab(ui: &mut Ui, state: &mut WorkbenchState) {
 
 fn draw_pbc_solvation_tab(ui: &mut Ui, state: &mut WorkbenchState) {
     let tokens = state.theme_tokens.clone();
+    let is_openqc = state.calc_setup_ui.engine_idx == 2;
     let spec = &mut state.calc_setup_ui.spec;
     egui::Grid::new("calc_pbc_solv_grid")
         .num_columns(2)
@@ -1213,7 +1419,17 @@ fn draw_pbc_solvation_tab(ui: &mut Ui, state: &mut WorkbenchState) {
                     (SolvationModel::Smd, "SMD"),
                     (SolvationModel::Onsager, "Onsager"),
                 ] {
-                    if zed_pill(ui, &tokens, spec.solvation.model == mdl, lbl, None).clicked() {
+                    if is_openqc && mdl == SolvationModel::Onsager {
+                        ui.add_enabled_ui(false, |ui| {
+                            let _ = zed_pill(ui, &tokens, false, lbl, None);
+                        })
+                        .response
+                        .on_disabled_hover_text(
+                            "OpenQC supports IEFPCM, CPCM, COSMO, and SMD only",
+                        );
+                    } else if zed_pill(ui, &tokens, spec.solvation.model == mdl, lbl, None)
+                        .clicked()
+                    {
                         spec.solvation.model = mdl;
                     }
                 }
@@ -1223,23 +1439,41 @@ fn draw_pbc_solvation_tab(ui: &mut Ui, state: &mut WorkbenchState) {
             if spec.solvation.model != SolvationModel::None {
                 ui.label("Solvent:");
                 ui.horizontal_wrapped(|ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut spec.solvation.solvent)
-                            .desired_width(110.0),
-                    );
-                    for solv in [
-                        "Water",
-                        "Acetonitrile",
-                        "DMSO",
-                        "Methanol",
-                        "Chloroform",
-                        "THF",
-                        "Toluene",
-                    ] {
-                        if zed_pill(ui, &tokens, spec.solvation.solvent == solv, solv, None)
-                            .clicked()
-                        {
-                            spec.solvation.solvent = solv.into();
+                    if is_openqc && spec.solvation.model == SolvationModel::Smd {
+                        egui::ComboBox::from_id_salt("openqc_smd_solvent_combo")
+                            .selected_text(if spec.solvation.solvent.is_empty() {
+                                "water"
+                            } else {
+                                spec.solvation.solvent.as_str()
+                            })
+                            .show_ui(ui, |ui| {
+                                for &s in OPENQC_SMD_SOLVENTS {
+                                    ui.selectable_value(
+                                        &mut spec.solvation.solvent,
+                                        s.to_string(),
+                                        s,
+                                    );
+                                }
+                            });
+                    } else {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut spec.solvation.solvent)
+                                .desired_width(110.0),
+                        );
+                        for solv in [
+                            "Water",
+                            "Acetonitrile",
+                            "DMSO",
+                            "Methanol",
+                            "Chloroform",
+                            "THF",
+                            "Toluene",
+                        ] {
+                            if zed_pill(ui, &tokens, spec.solvation.solvent == solv, solv, None)
+                                .clicked()
+                            {
+                                spec.solvation.solvent = solv.into();
+                            }
                         }
                     }
                 });
@@ -1253,6 +1487,14 @@ fn draw_pbc_solvation_tab(ui: &mut Ui, state: &mut WorkbenchState) {
             );
             ui.end_row();
         });
+
+    if is_openqc && let Some(scrf_err) = validate_openqc_scrf(spec) {
+        ui.add_space(6.0);
+        ui.colored_label(
+            tokens.status_error,
+            format!("OpenQC SCRF guard: {scrf_err}"),
+        );
+    }
 }
 
 fn draw_schemes_extras_tab(ui: &mut Ui, state: &mut WorkbenchState) {

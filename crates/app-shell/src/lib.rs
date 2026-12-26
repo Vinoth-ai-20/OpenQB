@@ -418,6 +418,7 @@ impl WorkbenchState {
             OpenQcEngine.probe_installation(&self.prefs.external_engines),
             EngineStatus::Available { .. }
         );
+        self.calc_setup_ui.invalidate_openqc_probes();
         let mut found = Vec::new();
         if report.gaussian.is_some() {
             found.push("Gaussian");
