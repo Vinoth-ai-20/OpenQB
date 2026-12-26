@@ -36,6 +36,29 @@ impl Default for MoEditorUiState {
 }
 
 impl MoEditorUiState {
+    pub fn load_from_results_orbitals(
+        &mut self,
+        title: &str,
+        orb: &gaussian_output_parser::ResultsOrbitals,
+    ) {
+        let diag = MoDiagram::from_orbital_energies(
+            title,
+            orb.is_unrestricted,
+            &orb.alpha_energies_ha,
+            &orb.beta_energies_ha,
+            orb.n_alpha,
+            orb.n_beta,
+        );
+        if let (Some(h), Some(l)) = (diag.homo_alpha, diag.lumo_alpha) {
+            self.selected_mo = Some(h);
+            self.swap_partner_mo = Some(l);
+            self.cas_start_mo = h.saturating_sub(1).max(1);
+            self.cas_end_mo = l.min(diag.alpha_orbitals.len());
+        }
+        self.auto_fit_window(&diag);
+        self.diagram = Some(diag);
+    }
+
     pub fn load_from_fchk(&mut self, fchk: &gaussian_output_parser::FchkData) {
         let diag = MoDiagram::from_fchk(fchk);
         if let (Some(h), Some(l)) = (diag.homo_alpha, diag.lumo_alpha) {
@@ -73,13 +96,24 @@ impl MoEditorUiState {
 
 pub fn draw_mo_editor(ui: &mut Ui, state: &mut WorkbenchState) {
     ui.heading("Molecular Orbital (MO) Editor");
-    if state.mo_ui.diagram.is_none()
-        && let Some(fchk) = state.active_fchk.clone()
-    {
-        state.mo_ui.load_from_fchk(&fchk);
+    if state.mo_ui.diagram.is_none() {
+        if let Some(fchk) = state.active_fchk.clone() {
+            state.mo_ui.load_from_fchk(&fchk);
+        } else if let Some(orb) = state
+            .active_results
+            .as_ref()
+            .and_then(|r| r.orbitals.as_ref())
+            .cloned()
+        {
+            let title = state
+                .active_results
+                .as_ref()
+                .map_or("OpenQC Results", |r| r.job_summary.as_str());
+            state.mo_ui.load_from_results_orbitals(title, &orb);
+        }
     }
     let Some(mut diag) = state.mo_ui.diagram.clone() else {
-        ui.label("Open a `.fchk` file (such as `examples/water_freq.fchk`) to inspect orbital energies, HOMO-LUMO gap, active space, or prepare `Guess=Permute`.");
+        ui.label("Open an OpenQC `.results.json` or Gaussian `.fchk` file to inspect orbital energies, HOMO-LUMO gap, active space, or prepare `Guess=Permute`.");
         return;
     };
 

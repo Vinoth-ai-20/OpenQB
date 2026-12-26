@@ -1125,6 +1125,64 @@ pub fn build_openqc_cube_args(
     ])
 }
 
+/// Result of invoking `openqc cost-estimate <telemetry.json> --prices <prices.toml>`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OpenQcCostEstimate {
+    pub currency: String,
+    pub vcpu_cost: f64,
+    pub ram_cost: f64,
+    pub gpu_cost: f64,
+    pub disk_cost: f64,
+    pub flat_instance_cost: f64,
+    pub total_cost: f64,
+}
+
+/// Build CLI arguments for `openqc cost-estimate <telemetry.json> --prices <prices.toml>`.
+#[must_use]
+pub fn build_openqc_cost_estimate_args(telemetry_json: &Path, prices_toml: &Path) -> Vec<String> {
+    vec![
+        "cost-estimate".into(),
+        telemetry_json.to_string_lossy().into_owned(),
+        "--prices".into(),
+        prices_toml.to_string_lossy().into_owned(),
+    ]
+}
+
+/// Invoke `openqc cost-estimate` using a user-selected `prices.toml` file (never bundled prices).
+pub fn run_openqc_cost_estimate(
+    cfg: &ExternalEnginePreferences,
+    telemetry_json: &Path,
+    prices_toml: &Path,
+) -> Result<OpenQcCostEstimate, AdapterError> {
+    let exe =
+        resolve_openqc_cli_executable(cfg.openqc_executable.as_deref()).ok_or_else(|| match cfg
+            .openqc_executable
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(raw) => AdapterError::MissingExecutable(PathBuf::from(raw)),
+            None => AdapterError::NotConfigured("OpenQC-RS (openqc)"),
+        })?;
+    let args = build_openqc_cost_estimate_args(telemetry_json, prices_toml);
+    let output = hidden_command(&exe).args(args).output()?;
+    if output.status.success() {
+        serde_json::from_slice::<OpenQcCostEstimate>(&output.stdout).map_err(|e| {
+            AdapterError::UtilityFailed {
+                tool: "openqc cost-estimate",
+                code: output.status.code(),
+                stderr: format!("invalid JSON output: {e}"),
+            }
+        })
+    } else {
+        Err(AdapterError::UtilityFailed {
+            tool: "openqc cost-estimate",
+            code: output.status.code(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        })
+    }
+}
+
 /// Invoke `openqc cube` on a native `.ochk` checkpoint to generate an MO, Density, or Spin `.cub` file.
 pub fn run_openqc_cube(
     cfg: &ExternalEnginePreferences,

@@ -16,6 +16,7 @@ pub mod prefs_ui;
 pub mod results_views_ui;
 pub mod spectra_ui;
 pub mod surfaces_ui;
+pub mod telemetry_ui;
 pub mod theme;
 pub mod viewport_input;
 pub mod zed_widgets;
@@ -178,6 +179,8 @@ pub struct WorkbenchState {
     pub active_results: Option<OpenQcResultsData>,
     pub active_telemetry: Option<OpenQcTelemetryData>,
     pub active_telemetry_path: Option<PathBuf>,
+    pub openqc_cost_estimate: Option<(String, external_engine_adapter::OpenQcCostEstimate)>,
+    pub openqc_cost_error: Option<String>,
     pub active_fchk: Option<FchkData>,
     pub active_cube: Option<VolumetricGrid>,
     pub selected_mode_index: Option<usize>,
@@ -326,6 +329,8 @@ impl Default for WorkbenchState {
             active_results: None,
             active_telemetry: None,
             active_telemetry_path: None,
+            openqc_cost_estimate: None,
+            openqc_cost_error: None,
             active_fchk: None,
             active_cube: None,
             selected_mode_index: None,
@@ -1087,6 +1092,25 @@ impl WorkbenchState {
         self.animate_mode = false;
         self.active_log = Some(log_equiv.clone());
         self.active_results = Some(res.clone());
+        if let Some(ref orb) = res.orbitals {
+            self.mo_ui.load_from_results_orbitals(&res.job_summary, orb);
+        }
+        self.spectra_ui.ir_cache = None;
+        self.spectra_ui.uv_cache = None;
+        self.spectra_ui.nmr_cache = None;
+        if res.irc.is_some() || res.scan.is_some() {
+            self.spectra_ui.subtab = spectra_ui::SpectraSubTab::ScanIrc;
+        } else if !res.freq_modes.is_empty() {
+            self.spectra_ui.subtab = spectra_ui::SpectraSubTab::IrRaman;
+        } else if !res.opt_steps.is_empty() {
+            self.spectra_ui.subtab = spectra_ui::SpectraSubTab::ScfOpt;
+        } else if !res.nmr_shieldings.is_empty() {
+            self.spectra_ui.subtab = spectra_ui::SpectraSubTab::Nmr;
+        } else if !res.excited_states.is_empty() {
+            self.spectra_ui.subtab = spectra_ui::SpectraSubTab::UvVis;
+        }
+        self.openqc_cost_estimate = None;
+        self.openqc_cost_error = None;
         self.push_group(log_equiv.group);
 
         let tel_candidate = telemetry_path

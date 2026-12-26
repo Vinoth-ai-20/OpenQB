@@ -1,16 +1,22 @@
-//! Comprehensive Results & Spectra UI: IR (Harmonic & Anharmonic), Raman,
-//! SCF/Optimization convergence, TD-DFT UV-Vis, GIAO NMR, Boltzmann Mixture Editor,
-//! and FCHK Mass-Weighted Hessian Isotopologue Analyzer.
+//! Comprehensive Results & Spectra UI fed primarily by OpenQC `<job>.results.json`
+//! (with `.log`/`.out` fallback for other engines): IR & Raman spectra, Vibrations,
+//! Optimization Energy/Forces & Geometry Trajectory, Scan & IRC Reaction Paths,
+//! TD-DFT/CIS UV-Vis, NMR Shieldings, Population Charges, Boltzmann Mixture,
+//! Isotopologue Hessian, 3D PES/Waterfall Graph, and Telemetry & Cost Estimation.
 
 use std::hash::{Hash, Hasher};
 
-use egui::Ui;
+use egui::{CornerRadius, Frame, Margin, RichText, Stroke, Ui};
 use egui_extras::{Column, TableBuilder};
-use egui_plot::{Line, Plot, PlotPoints};
-use gaussian_output_parser::NormalMode;
+use egui_plot::{Legend, Line, Plot, PlotPoints, Points};
+use gaussian_output_parser::{
+    AnharmonicBand, ElectronicTransition, NmrShielding, NormalMode, ResultsThermochemistry,
+};
+use molecular_visualization::ColorScheme;
+use molecule_model::ChargeModel;
 use spectra_viewer::{
-    LineShape, MixtureComponent, SpectrumSeries, anharmonic_ir_from_log, boltzmann_weights,
-    ecd_spectrum, export_spectra_svg, ir_spectrum_from_modes, mix_spectra, nmr_spectrum,
+    LineShape, MixtureComponent, SpectrumSeries, boltzmann_weights, ecd_spectrum,
+    export_spectra_svg, ir_spectrum_from_modes, mix_spectra, nmr_spectrum,
     raman_spectrum_from_modes, uv_vis_spectrum, vcd_spectrum,
 };
 use vibration_viewer::{default_atomic_masses, recalculate_isotopologue_modes, scale_modes};
@@ -18,16 +24,20 @@ use vibration_viewer::{default_atomic_masses, recalculate_isotopologue_modes, sc
 use crate::WorkbenchState;
 use crate::graph_3d_ui::draw_3d_results_graph;
 use crate::help_system::{HelpTopic, with_tip};
+use crate::telemetry_ui::draw_telemetry_panel;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpectraSubTab {
     IrRaman,
     ScfOpt,
+    ScanIrc,
     UvVis,
     Nmr,
+    Charges,
     Mixture,
     Isotopologues,
     Graph3D,
+    Telemetry,
 }
 
 pub struct SpectraUiState {
@@ -88,6 +98,341 @@ impl Default for SpectraUiState {
     }
 }
 
+/// Pure Opt/SCF curve summary for headless verification and plotting.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct OptPlotData {
+    pub opt_energy_pts: Vec<[f64; 2]>,
+    pub max_force_pts: Vec<[f64; 2]>,
+    pub rms_force_pts: Vec<[f64; 2]>,
+    pub scf_pts: Vec<[f64; 2]>,
+    pub converged: Option<bool>,
+}
+
+/// Pure Scan point summary row for headless verification and plotting.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScanRowData {
+    pub frame_idx: usize,
+    pub step: usize,
+    pub coord: f64,
+    pub energy_ha: f64,
+    pub max_force: Option<f64>,
+    pub rms_force: Option<f64>,
+    pub converged: Option<bool>,
+}
+
+/// Pure IRC point summary row for headless verification and plotting.
+#[derive(Debug, Clone, PartialEq)]
+pub struct IrcRowData {
+    pub frame_idx: usize,
+    pub step_index: isize,
+    pub rxn_coord: f64,
+    pub energy_ha: f64,
+    pub max_force: f64,
+    pub rms_force: f64,
+}
+
+/// Pure Population Charge row for unified Mulliken / ESP / NBO display.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChargeRowData {
+    pub atom_index_1based: usize,
+    pub symbol: String,
+    pub mulliken: Option<f64>,
+    pub esp: Option<f64>,
+    pub npa: Option<f64>,
+}
+
+#[must_use]
+pub fn active_normal_modes(state: &WorkbenchState) -> Vec<NormalMode> {
+    if let Some(ref res) = state.active_results
+        && !res.freq_modes.is_empty()
+    {
+        return res.freq_modes.clone();
+    }
+    state
+        .active_log
+        .as_ref()
+        .map(|l| l.normal_modes.clone())
+        .unwrap_or_default()
+}
+
+#[must_use]
+pub fn active_anharmonic_bands(state: &WorkbenchState) -> Vec<AnharmonicBand> {
+    if let Some(ref res) = state.active_results
+        && !res.anharmonic.is_empty()
+    {
+        return res
+            .anharmonic
+            .iter()
+            .map(|a| AnharmonicBand {
+                mode_label: format!("Mode {}", a.mode_index + 1),
+                harmonic_cm1: a.harmonic_cm1,
+                anharmonic_cm1: a.anharmonic_cm1,
+            })
+            .collect();
+    }
+    state
+        .active_log
+        .as_ref()
+        .map(|l| l.anharmonic_fundamentals.clone())
+        .unwrap_or_default()
+}
+
+#[must_use]
+pub fn active_thermochemistry(state: &WorkbenchState) -> Option<ResultsThermochemistry> {
+    state
+        .active_results
+        .as_ref()
+        .and_then(|r| r.thermochemistry.clone())
+}
+
+#[must_use]
+pub fn active_excited_states(state: &WorkbenchState) -> Vec<ElectronicTransition> {
+    if let Some(ref res) = state.active_results
+        && !res.excited_states.is_empty()
+    {
+        return res.excited_states.clone();
+    }
+    state
+        .active_log
+        .as_ref()
+        .map(|l| l.excited_states.clone())
+        .unwrap_or_default()
+}
+
+#[must_use]
+pub fn active_nmr_shieldings(state: &WorkbenchState) -> Vec<NmrShielding> {
+    if let Some(ref res) = state.active_results
+        && !res.nmr_shieldings.is_empty()
+    {
+        return res.nmr_shieldings.clone();
+    }
+    state
+        .active_log
+        .as_ref()
+        .map(|l| l.nmr_shieldings.clone())
+        .unwrap_or_default()
+}
+
+#[must_use]
+pub fn active_opt_plot_data(state: &WorkbenchState) -> OptPlotData {
+    if let Some(ref res) = state.active_results {
+        if !res.opt_steps.is_empty() {
+            return OptPlotData {
+                opt_energy_pts: res
+                    .opt_steps
+                    .iter()
+                    .map(|s| [s.step as f64, s.energy_ha])
+                    .collect(),
+                max_force_pts: res
+                    .opt_steps
+                    .iter()
+                    .map(|s| [s.step as f64, s.max_force])
+                    .collect(),
+                rms_force_pts: res
+                    .opt_steps
+                    .iter()
+                    .map(|s| [s.step as f64, s.rms_force])
+                    .collect(),
+                scf_pts: res
+                    .scf_cycles
+                    .iter()
+                    .map(|c| [c.cycle as f64, c.total_energy_ha])
+                    .collect(),
+                converged: res.opt_converged,
+            };
+        }
+        return OptPlotData {
+            scf_pts: res
+                .scf_cycles
+                .iter()
+                .map(|c| [c.cycle as f64, c.total_energy_ha])
+                .collect(),
+            ..Default::default()
+        };
+    }
+
+    let Some(ref log) = state.active_log else {
+        return OptPlotData::default();
+    };
+    let mut data = OptPlotData {
+        scf_pts: log
+            .scf_energies_ha
+            .iter()
+            .enumerate()
+            .map(|(i, &e)| [(i + 1) as f64, e])
+            .collect(),
+        converged: Some(log.normal_termination),
+        ..Default::default()
+    };
+    for st in &log.optimization_steps {
+        let x = st.step_index as f64;
+        if let Some(e) = st.scf_energy_ha {
+            data.opt_energy_pts.push([x, e]);
+        }
+        if let Some(mf) = st.max_force {
+            data.max_force_pts.push([x, mf]);
+        }
+        if let Some(rf) = st.rms_force {
+            data.rms_force_pts.push([x, rf]);
+        }
+    }
+    data
+}
+
+#[must_use]
+pub fn active_scan_rows(state: &WorkbenchState) -> Vec<ScanRowData> {
+    if let Some(ref res) = state.active_results
+        && let Some(ref scan) = res.scan
+    {
+        return scan
+            .points
+            .iter()
+            .enumerate()
+            .map(|(idx, p)| ScanRowData {
+                frame_idx: idx,
+                step: p.step,
+                coord: p
+                    .parameter_values_au
+                    .first()
+                    .copied()
+                    .unwrap_or(p.step as f64),
+                energy_ha: p.energy_ha,
+                max_force: Some(p.max_force),
+                rms_force: Some(p.rms_force),
+                converged: Some(p.converged),
+            })
+            .collect();
+    }
+    let Some(ref log) = state.active_log else {
+        return Vec::new();
+    };
+    log.pes_scan_points
+        .iter()
+        .enumerate()
+        .map(|(idx, p)| ScanRowData {
+            frame_idx: idx,
+            step: p.step,
+            coord: p.coord_values.first().copied().unwrap_or(p.step as f64),
+            energy_ha: p.scf_energy_ha,
+            max_force: None,
+            rms_force: None,
+            converged: None,
+        })
+        .collect()
+}
+
+#[must_use]
+pub fn active_irc_rows(state: &WorkbenchState) -> Vec<IrcRowData> {
+    let Some(irc) = state.active_results.as_ref().and_then(|r| r.irc.as_ref()) else {
+        return Vec::new();
+    };
+    irc.points
+        .iter()
+        .enumerate()
+        .map(|(idx, p)| IrcRowData {
+            frame_idx: idx,
+            step_index: p.step_index,
+            rxn_coord: p.reaction_coord_amu_sqrt_bohr,
+            energy_ha: p.energy_ha,
+            max_force: p.max_force,
+            rms_force: p.rms_force,
+        })
+        .collect()
+}
+
+#[must_use]
+pub fn active_charge_rows(state: &WorkbenchState) -> Vec<ChargeRowData> {
+    let mol = state.active_molecule();
+    let res = state.active_results.as_ref();
+    let n_atoms = mol
+        .map(|m| m.atoms.len())
+        .or_else(|| res.map(|r| r.mulliken_charges.len()))
+        .or_else(|| res.and_then(|r| r.esp_charges.as_ref().map(|e| e.atomic_charges.len())))
+        .or_else(|| res.and_then(|r| r.nbo.as_ref().map(|n| n.atom_populations.len())))
+        .unwrap_or(0);
+
+    let mut rows = Vec::with_capacity(n_atoms);
+    for i in 0..n_atoms {
+        let sym = res
+            .and_then(|r| r.nbo.as_ref())
+            .and_then(|n| n.atom_populations.get(i))
+            .map(|p| p.symbol.clone())
+            .or_else(|| mol.and_then(|m| m.atoms.get(i).map(|a| a.kind.symbol().to_string())))
+            .unwrap_or_else(|| format!("#{}", i + 1));
+        let mulliken = res
+            .and_then(|r| r.mulliken_charges.get(i).copied())
+            .or_else(|| {
+                mol.and_then(|m| {
+                    m.atoms
+                        .get(i)
+                        .and_then(|a| a.partial_charges.get(&ChargeModel::Mulliken).copied())
+                })
+            });
+        let esp = res
+            .and_then(|r| r.esp_charges.as_ref())
+            .and_then(|e| e.atomic_charges.get(i).copied())
+            .or_else(|| {
+                mol.and_then(|m| {
+                    m.atoms
+                        .get(i)
+                        .and_then(|a| a.partial_charges.get(&ChargeModel::Esp).copied())
+                })
+            });
+        let npa = res
+            .and_then(|r| r.nbo.as_ref())
+            .and_then(|n| {
+                n.atom_populations
+                    .iter()
+                    .find(|p| p.atom_index == i)
+                    .map(|p| p.natural_charge)
+            })
+            .or_else(|| {
+                mol.and_then(|m| {
+                    m.atoms
+                        .get(i)
+                        .and_then(|a| a.partial_charges.get(&ChargeModel::Nbo).copied())
+                })
+            });
+        if mulliken.is_some() || esp.is_some() || npa.is_some() {
+            rows.push(ChargeRowData {
+                atom_index_1based: i + 1,
+                symbol: sym,
+                mulliken,
+                esp,
+                npa,
+            });
+        }
+    }
+    rows
+}
+
+#[must_use]
+pub fn format_plot_hover_text(
+    series_name: Option<&str>,
+    x_label: &str,
+    x_unit: &str,
+    y_label: &str,
+    y_unit: &str,
+    x: f64,
+    y: f64,
+) -> String {
+    let xu = if x_unit.is_empty() {
+        String::new()
+    } else {
+        format!(" {x_unit}")
+    };
+    let yu = if y_unit.is_empty() {
+        String::new()
+    } else {
+        format!(" {y_unit}")
+    };
+    if let Some(name) = series_name.filter(|s| !s.is_empty()) {
+        format!("{name}\n{x_label}: {x:.4}{xu}\n{y_label}: {y:.6}{yu}")
+    } else {
+        format!("{x_label}: {x:.4}{xu}\n{y_label}: {y:.6}{yu}")
+    }
+}
+
 pub fn draw_results_and_spectra(ui: &mut Ui, state: &mut WorkbenchState) {
     ui.horizontal_wrapped(|ui| {
         for (tab, lbl, topic) in [
@@ -98,15 +443,25 @@ pub fn draw_results_and_spectra(ui: &mut Ui, state: &mut WorkbenchState) {
             ),
             (
                 SpectraSubTab::ScfOpt,
-                "SCF / Opt",
+                "Optimization / SCF",
                 HelpTopic::MoleculeGroupTable,
+            ),
+            (
+                SpectraSubTab::ScanIrc,
+                "Scan / IRC Paths",
+                HelpTopic::Graph3DResults,
             ),
             (
                 SpectraSubTab::UvVis,
                 "UV-Vis (TD-DFT)",
                 HelpTopic::UvVisAndNmr,
             ),
-            (SpectraSubTab::Nmr, "NMR (GIAO)", HelpTopic::UvVisAndNmr),
+            (SpectraSubTab::Nmr, "NMR Shieldings", HelpTopic::UvVisAndNmr),
+            (
+                SpectraSubTab::Charges,
+                "Population Charges",
+                HelpTopic::MoleculeGroupTable,
+            ),
             (
                 SpectraSubTab::Mixture,
                 "Mixture Editor",
@@ -119,8 +474,13 @@ pub fn draw_results_and_spectra(ui: &mut Ui, state: &mut WorkbenchState) {
             ),
             (
                 SpectraSubTab::Graph3D,
-                "3D Results Graph (PES / Waterfall)",
+                "3D Results Graph",
                 HelpTopic::Graph3DResults,
+            ),
+            (
+                SpectraSubTab::Telemetry,
+                "Telemetry & Cost",
+                HelpTopic::MoleculeGroupTable,
             ),
         ] {
             let r = ui.selectable_value(&mut state.spectra_ui.subtab, tab, lbl);
@@ -132,26 +492,38 @@ pub fn draw_results_and_spectra(ui: &mut Ui, state: &mut WorkbenchState) {
     match state.spectra_ui.subtab {
         SpectraSubTab::IrRaman => draw_ir_raman(ui, state),
         SpectraSubTab::ScfOpt => draw_scf_opt(ui, state),
+        SpectraSubTab::ScanIrc => draw_scan_irc(ui, state),
         SpectraSubTab::UvVis => draw_uv_vis(ui, state),
         SpectraSubTab::Nmr => draw_nmr(ui, state),
+        SpectraSubTab::Charges => draw_charges(ui, state),
         SpectraSubTab::Mixture => draw_mixture(ui, state),
         SpectraSubTab::Isotopologues => draw_isotopologues(ui, state),
         SpectraSubTab::Graph3D => draw_3d_results_graph(ui, state),
+        SpectraSubTab::Telemetry => draw_telemetry_panel(ui, state),
     }
 }
 
 fn draw_ir_raman(ui: &mut Ui, state: &mut WorkbenchState) {
-    let Some(log) = &state.active_log else {
-        ui.label("Open a Gaussian `.log` / `.out` / `.log.gz` file to view normal modes, harmonic/anharmonic IR, and Raman spectra.");
+    let modes = active_normal_modes(state);
+    let anharmonic = active_anharmonic_bands(state);
+    let thermo = active_thermochemistry(state);
+    if modes.is_empty() && anharmonic.is_empty() {
+        ui.label("Open an OpenQC `results.json` frequency run or a frequency `.log` file to view normal modes, IR/Raman spectra, and thermochemistry.");
         return;
-    };
+    }
+
+    let has_raman = modes.iter().any(|m| m.raman_activity.is_some());
+    let has_vcd = modes.iter().any(|m| m.vcd_rot_strength.is_some());
 
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    log.normal_modes.len().hash(&mut h);
-    if let Some(m) = log.normal_modes.first() {
+    modes.len().hash(&mut h);
+    if let Some(m) = modes.first() {
         m.frequency_cm1.to_bits().hash(&mut h);
+        if let Some(r) = m.raman_activity {
+            r.to_bits().hash(&mut h);
+        }
     }
-    log.anharmonic_fundamentals.len().hash(&mut h);
+    anharmonic.len().hash(&mut h);
     state.spectra_ui.freq_scale.to_bits().hash(&mut h);
     state.spectra_ui.fwhm_cm1.to_bits().hash(&mut h);
     (state.spectra_ui.line_shape as u8).hash(&mut h);
@@ -166,18 +538,18 @@ fn draw_ir_raman(ui: &mut Ui, state: &mut WorkbenchState) {
         .as_ref()
         .is_none_or(|(s, _, _)| *s != sig)
     {
-        let scaled = scale_modes(&log.normal_modes, state.spectra_ui.freq_scale);
+        let scaled = scale_modes(&modes, state.spectra_ui.freq_scale);
         let mut series_to_plot: Vec<SpectrumSeries> = Vec::new();
         if !scaled.is_empty() {
-            if state.spectra_ui.show_vcd {
+            if state.spectra_ui.show_vcd && has_vcd {
                 series_to_plot.push(vcd_spectrum(
                     "VCD",
-                    &log.normal_modes,
+                    &modes,
                     state.spectra_ui.freq_scale,
                     state.spectra_ui.fwhm_cm1,
                     state.spectra_ui.line_shape,
                 ));
-            } else if state.spectra_ui.show_raman {
+            } else if state.spectra_ui.show_raman && has_raman {
                 series_to_plot.push(raman_spectrum_from_modes(
                     "Raman",
                     &scaled,
@@ -191,14 +563,41 @@ fn draw_ir_raman(ui: &mut Ui, state: &mut WorkbenchState) {
                     state.spectra_ui.fwhm_cm1,
                     state.spectra_ui.line_shape,
                 ));
-                if state.spectra_ui.show_anharmonic
-                    && let Some(anh) = anharmonic_ir_from_log(
-                        log,
+                if state.spectra_ui.show_anharmonic && !anharmonic.is_empty() {
+                    let fallback_mode = NormalMode {
+                        index: 1,
+                        symmetry: String::new(),
+                        frequency_cm1: 0.0,
+                        reduced_mass: None,
+                        force_constant: None,
+                        ir_intensity: Some(40.0),
+                        raman_activity: None,
+                        vcd_rot_strength: None,
+                        displacements: Vec::new(),
+                    };
+                    let anh_scaled: Vec<vibration_viewer::ScaledMode> = anharmonic
+                        .iter()
+                        .enumerate()
+                        .map(|(k, ab)| {
+                            let m = modes.get(k).unwrap_or(&fallback_mode);
+                            vibration_viewer::ScaledMode {
+                                index_1based: k + 1,
+                                symmetry: m.symmetry.clone(),
+                                raw_frequency_cm1: ab.harmonic_cm1,
+                                scaled_frequency_cm1: ab.anharmonic_cm1,
+                                ir_intensity: m.ir_intensity.unwrap_or(40.0),
+                                raman_activity: m.raman_activity.unwrap_or(0.0),
+                                reduced_mass_amu: m.reduced_mass,
+                                displacements: m.displacements.clone(),
+                            }
+                        })
+                        .collect();
+                    series_to_plot.push(ir_spectrum_from_modes(
+                        "Anharmonic IR (VPT2)",
+                        &anh_scaled,
                         state.spectra_ui.fwhm_cm1,
                         state.spectra_ui.line_shape,
-                    )
-                {
-                    series_to_plot.push(anh);
+                    ));
                 }
             }
         }
@@ -210,18 +609,13 @@ fn draw_ir_raman(ui: &mut Ui, state: &mut WorkbenchState) {
         ui.checkbox(&mut state.animate_mode, "Animate Mode");
         ui.add(egui::Slider::new(&mut state.spectra_ui.freq_scale, 0.85..=1.10).text("Scale"));
         ui.add(egui::Slider::new(&mut state.spectra_ui.fwhm_cm1, 4.0..=60.0).text("FWHM cm⁻¹"));
-        ui.checkbox(&mut state.spectra_ui.show_raman, "Raman");
-        if log
-            .normal_modes
-            .iter()
-            .any(|m| m.vcd_rot_strength.is_some())
-        {
+        if has_raman {
+            ui.checkbox(&mut state.spectra_ui.show_raman, "Raman");
+        }
+        if has_vcd {
             ui.checkbox(&mut state.spectra_ui.show_vcd, "VCD");
         }
-        if !state.spectra_ui.show_raman
-            && !state.spectra_ui.show_vcd
-            && !log.anharmonic_fundamentals.is_empty()
-        {
+        if !state.spectra_ui.show_raman && !state.spectra_ui.show_vcd && !anharmonic.is_empty() {
             ui.checkbox(&mut state.spectra_ui.show_anharmonic, "Anharmonic Overlay");
         }
         ui.selectable_value(
@@ -242,9 +636,19 @@ fn draw_ir_raman(ui: &mut Ui, state: &mut WorkbenchState) {
         if let Some(first) = series_to_plot.first()
             && ui.button("+ Mixture").clicked()
         {
-            let energy = log.scf_energies_ha.last().copied().unwrap_or(0.0);
+            let energy = state
+                .active_results
+                .as_ref()
+                .map(|r| r.total_energy_ha)
+                .or_else(|| {
+                    state
+                        .active_log
+                        .as_ref()
+                        .and_then(|l| l.scf_energies_ha.last().copied())
+                })
+                .unwrap_or(0.0);
             let label = format!(
-                "Log #{} ({})",
+                "Comp #{} ({})",
                 state.spectra_ui.mixture.len() + 1,
                 first.name
             );
@@ -259,12 +663,45 @@ fn draw_ir_raman(ui: &mut Ui, state: &mut WorkbenchState) {
         }
     });
 
+    if let Some(ref tc) = thermo {
+        let tokens = &state.theme_tokens;
+        Frame::new()
+            .fill(tokens.toolbar_bg)
+            .stroke(Stroke::new(1.0, tokens.border_variant))
+            .corner_radius(CornerRadius::same(4))
+            .inner_margin(Margin::symmetric(8, 4))
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.strong(format!(
+                        "Thermochemistry ({:.2} K, {:.2} atm):",
+                        tc.temperature_k, tc.pressure_atm
+                    ));
+                    ui.monospace(format!("ZPE={:.6} Ha", tc.zero_point_energy_ha));
+                    ui.monospace(format!(
+                        "H={:.6} Ha",
+                        tc.sum_electronic_and_thermal_enthalpy_ha
+                    ));
+                    ui.monospace(format!(
+                        "G={:.6} Ha",
+                        tc.sum_electronic_and_thermal_gibbs_ha
+                    ));
+                    ui.monospace(format!("S={:.2} cal/mol-K", tc.entropy_total_cal_per_mol_k));
+                    if let Some(n_imag) = state.active_results.as_ref().and_then(|r| r.n_imaginary)
+                    {
+                        ui.monospace(format!("Imag={n_imag}"));
+                    }
+                });
+            });
+    }
+
     ui.columns(2, |cols| {
         if !scaled.is_empty() {
+            let modes_by_idx = &modes;
             TableBuilder::new(&mut cols[0])
                 .striped(true)
                 .column(Column::auto().at_least(38.0))
                 .column(Column::auto().at_least(86.0))
+                .column(Column::auto().at_least(72.0))
                 .column(Column::remainder())
                 .header(18.0, |mut h| {
                     h.col(|ui| {
@@ -276,11 +713,15 @@ fn draw_ir_raman(ui: &mut Ui, state: &mut WorkbenchState) {
                     h.col(|ui| {
                         ui.strong("IR Inten");
                     });
+                    h.col(|ui| {
+                        ui.strong(if has_raman { "Raman Act" } else { "Red. Mass" });
+                    });
                 })
                 .body(|body| {
                     body.rows(18.0, scaled.len(), |mut row| {
                         let idx = row.index();
                         let m = &scaled[idx];
+                        let orig = modes_by_idx.get(idx);
                         let sel = state.selected_mode_index == Some(idx);
                         row.col(|ui| {
                             if ui
@@ -288,6 +729,7 @@ fn draw_ir_raman(ui: &mut Ui, state: &mut WorkbenchState) {
                                 .clicked()
                             {
                                 state.selected_mode_index = Some(idx);
+                                state.pending_sibling_repaint = true;
                             }
                         });
                         row.col(|ui| {
@@ -296,12 +738,26 @@ fn draw_ir_raman(ui: &mut Ui, state: &mut WorkbenchState) {
                         row.col(|ui| {
                             ui.monospace(format!("{:.2}", m.ir_intensity));
                         });
+                        row.col(|ui| {
+                            if has_raman {
+                                ui.monospace(
+                                    orig.and_then(|o| o.raman_activity)
+                                        .map_or_else(|| "-".into(), |r| format!("{r:.2}")),
+                                );
+                            } else {
+                                ui.monospace(
+                                    orig.and_then(|o| o.reduced_mass)
+                                        .map_or_else(|| "-".into(), |r| format!("{r:.3}")),
+                                );
+                            }
+                        });
                     });
                 });
         }
 
         if !series_to_plot.is_empty() {
             Plot::new("ir_raman_plot")
+                .legend(Legend::default())
                 .x_axis_label("Wavenumber (cm⁻¹)")
                 .y_axis_label("Intensity")
                 .label_formatter(plot_label_formatter("Wavenumber", "cm⁻¹", "Intensity", ""))
@@ -333,7 +789,7 @@ fn draw_scf_opt(ui: &mut Ui, state: &mut WorkbenchState) {
                 state.spectra_ui.traj_playing = !state.spectra_ui.traj_playing;
             }
             if ui
-                .add(egui::Slider::new(&mut idx, 1..=total).text("Frame"))
+                .add(egui::Slider::new(&mut idx, 1..=total).text("Geometry Step"))
                 .changed()
             {
                 new_frame = Some(idx.saturating_sub(1).min(total - 1));
@@ -344,73 +800,270 @@ fn draw_scf_opt(ui: &mut Ui, state: &mut WorkbenchState) {
             && let Some(group) = state.active_group_mut()
         {
             group.active_frame = nf;
+            state.pending_sibling_repaint = true;
         }
         ui.separator();
     }
 
-    let Some(log) = &state.active_log else {
-        ui.label("Open a Gaussian `.log` / `.out` file to view SCF / optimization / IRC curves.");
+    let opt_data = active_opt_plot_data(state);
+    if opt_data.opt_energy_pts.is_empty() && opt_data.scf_pts.is_empty() {
+        ui.label("Open an OpenQC `results.json` or Gaussian `.log` file to view SCF / optimization energy and force curves.");
         return;
+    }
+
+    let conv_lbl = match opt_data.converged {
+        Some(true) => "Converged",
+        Some(false) => "Incomplete / Not Converged",
+        None => "Unknown",
     };
     ui.label(format!(
-        "Termination: {} | SCF steps: {} | Opt steps: {} | PES Scan pts: {}",
-        if log.normal_termination {
-            "Normal"
-        } else {
-            "Incomplete"
-        },
-        log.scf_energies_ha.len(),
-        log.optimization_steps.len(),
-        log.pes_scan_points.len()
+        "Status: {conv_lbl} | Opt steps: {} | SCF points: {}",
+        opt_data.opt_energy_pts.len(),
+        opt_data.scf_pts.len()
     ));
-    if !log.pes_scan_points.is_empty() {
-        let pts: PlotPoints<'_> = log
-            .pes_scan_points
-            .iter()
-            .map(|p| {
-                [
-                    p.coord_values.first().copied().unwrap_or(p.step as f64),
-                    p.scf_energy_ha,
-                ]
-            })
-            .collect();
-        Plot::new("pes_scan_1d_plot")
-            .x_axis_label("Scan Coordinate")
-            .y_axis_label("Energy (Hartree)")
-            .label_formatter(plot_label_formatter("Coord", "", "Energy", "Ha"))
-            .show(ui, |plot_ui| {
-                plot_ui.line(Line::new("1D PES Scan", pts));
-            });
-    } else if !log.scf_energies_ha.is_empty() {
-        let pts: PlotPoints<'_> = log
-            .scf_energies_ha
-            .iter()
-            .enumerate()
-            .map(|(i, &e)| [(i + 1) as f64, e])
-            .collect();
+
+    if !opt_data.opt_energy_pts.is_empty() {
+        ui.columns(2, |cols| {
+            Plot::new("opt_energy_plot")
+                .legend(Legend::default())
+                .x_axis_label("Opt Step")
+                .y_axis_label("Energy (Ha)")
+                .label_formatter(plot_label_formatter("Opt Step", "", "Energy", "Ha"))
+                .show(&mut cols[0], |plot_ui| {
+                    let pts: PlotPoints<'_> = opt_data.opt_energy_pts.iter().copied().collect();
+                    plot_ui.line(Line::new("Total Energy", pts));
+                    let mpts: PlotPoints<'_> = opt_data.opt_energy_pts.iter().copied().collect();
+                    plot_ui.points(Points::new("Opt Points", mpts).radius(3.5));
+                });
+
+            Plot::new("opt_force_plot")
+                .legend(Legend::default())
+                .x_axis_label("Opt Step")
+                .y_axis_label("Gradient Norm (Ha/Bohr)")
+                .label_formatter(plot_label_formatter("Opt Step", "", "Force", "Ha/Bohr"))
+                .show(&mut cols[1], |plot_ui| {
+                    if !opt_data.max_force_pts.is_empty() {
+                        let pts: PlotPoints<'_> = opt_data.max_force_pts.iter().copied().collect();
+                        plot_ui.line(Line::new("Max Force", pts));
+                    }
+                    if !opt_data.rms_force_pts.is_empty() {
+                        let pts: PlotPoints<'_> = opt_data.rms_force_pts.iter().copied().collect();
+                        plot_ui.line(Line::new("RMS Force", pts));
+                    }
+                });
+        });
+    } else if !opt_data.scf_pts.is_empty() {
+        let pts: PlotPoints<'_> = opt_data.scf_pts.iter().copied().collect();
         Plot::new("scf_opt_plot")
-            .x_axis_label("Step")
-            .y_axis_label("Energy (Hartree)")
-            .label_formatter(plot_label_formatter("Step", "", "Energy", "Ha"))
+            .x_axis_label("SCF Cycle")
+            .y_axis_label("Energy (Ha)")
+            .label_formatter(plot_label_formatter("SCF Cycle", "", "Energy", "Ha"))
             .show(ui, |plot_ui| {
                 plot_ui.line(Line::new("SCF Energy", pts));
             });
     }
 }
 
-fn draw_uv_vis(ui: &mut Ui, state: &mut WorkbenchState) {
-    let Some(log) = &state.active_log else {
-        ui.label("Open a Gaussian TD-DFT `.log` / `.out` file with Excited State transitions.");
+fn draw_scan_irc(ui: &mut Ui, state: &mut WorkbenchState) {
+    let scan_rows = active_scan_rows(state);
+    let irc_rows = active_irc_rows(state);
+    if scan_rows.is_empty() && irc_rows.is_empty() {
+        ui.label("Open an OpenQC `Scan` or `IRC` `results.json` file to plot reaction path energy vs coordinate and inspect point geometries.");
         return;
-    };
-    if log.excited_states.is_empty() {
-        ui.label("No TD-DFT `Excited State` transitions were found in the active log.");
+    }
+
+    let mut select_frame: Option<usize> = None;
+    let active_frame = state.active_group().map_or(0, |g| g.active_frame);
+
+    if !scan_rows.is_empty() {
+        ui.heading(format!("Relaxed PES Scan ({} points)", scan_rows.len()));
+        if let Some(total) = state
+            .active_group()
+            .map(|g| g.frames.len())
+            .filter(|&n| n > 1)
+        {
+            let mut idx = active_frame + 1;
+            if ui
+                .add(egui::Slider::new(&mut idx, 1..=total).text("Selected Scan Point"))
+                .changed()
+            {
+                select_frame = Some(idx.saturating_sub(1).min(total - 1));
+            }
+        }
+        ui.columns(2, |cols| {
+            TableBuilder::new(&mut cols[0])
+                .striped(true)
+                .column(Column::auto().at_least(42.0))
+                .column(Column::auto().at_least(78.0))
+                .column(Column::auto().at_least(110.0))
+                .column(Column::remainder())
+                .header(18.0, |mut h| {
+                    h.col(|ui| {
+                        ui.strong("Step");
+                    });
+                    h.col(|ui| {
+                        ui.strong("Coord");
+                    });
+                    h.col(|ui| {
+                        ui.strong("Energy (Ha)");
+                    });
+                    h.col(|ui| {
+                        ui.strong("RMS Force");
+                    });
+                })
+                .body(|body| {
+                    body.rows(18.0, scan_rows.len(), |mut row| {
+                        let r = &scan_rows[row.index()];
+                        let is_sel = r.frame_idx == active_frame;
+                        row.col(|ui| {
+                            if ui.selectable_label(is_sel, format!("{}", r.step)).clicked() {
+                                select_frame = Some(r.frame_idx);
+                            }
+                        });
+                        row.col(|ui| {
+                            ui.monospace(format!("{:.4}", r.coord));
+                        });
+                        row.col(|ui| {
+                            ui.monospace(format!("{:.6}", r.energy_ha));
+                        });
+                        row.col(|ui| {
+                            ui.monospace(
+                                r.rms_force
+                                    .map_or_else(|| "-".into(), |v| format!("{v:.2e}")),
+                            );
+                        });
+                    });
+                });
+
+            Plot::new("pes_scan_1d_plot")
+                .legend(Legend::default())
+                .x_axis_label("Scan Coordinate (au)")
+                .y_axis_label("Energy (Ha)")
+                .label_formatter(plot_label_formatter("Coord", "au", "Energy", "Ha"))
+                .show(&mut cols[1], |plot_ui| {
+                    let line_pts: PlotPoints<'_> =
+                        scan_rows.iter().map(|r| [r.coord, r.energy_ha]).collect();
+                    plot_ui.line(Line::new("PES Scan", line_pts));
+                    let pt_pts: PlotPoints<'_> =
+                        scan_rows.iter().map(|r| [r.coord, r.energy_ha]).collect();
+                    plot_ui.points(Points::new("Scan Points", pt_pts).radius(4.0));
+                });
+        });
+    }
+
+    if !irc_rows.is_empty() {
+        if let Some(irc) = state.active_results.as_ref().and_then(|r| r.irc.as_ref()) {
+            ui.heading(format!(
+                "IRC Reaction Path ({} points | E_TS = {:.6} Ha | fwd={} rev={})",
+                irc_rows.len(),
+                irc.ts_energy_ha,
+                irc.forward_converged,
+                irc.reverse_converged
+            ));
+        }
+        if let Some(total) = state
+            .active_group()
+            .map(|g| g.frames.len())
+            .filter(|&n| n > 1)
+        {
+            let mut idx = active_frame + 1;
+            if ui
+                .add(egui::Slider::new(&mut idx, 1..=total).text("Selected IRC Geometry"))
+                .changed()
+            {
+                select_frame = Some(idx.saturating_sub(1).min(total - 1));
+            }
+        }
+        ui.columns(2, |cols| {
+            TableBuilder::new(&mut cols[0])
+                .striped(true)
+                .column(Column::auto().at_least(42.0))
+                .column(Column::auto().at_least(86.0))
+                .column(Column::auto().at_least(110.0))
+                .column(Column::remainder())
+                .header(18.0, |mut h| {
+                    h.col(|ui| {
+                        ui.strong("Pt");
+                    });
+                    h.col(|ui| {
+                        ui.strong("Rxn Coord");
+                    });
+                    h.col(|ui| {
+                        ui.strong("Energy (Ha)");
+                    });
+                    h.col(|ui| {
+                        ui.strong("RMS Force");
+                    });
+                })
+                .body(|body| {
+                    body.rows(18.0, irc_rows.len(), |mut row| {
+                        let r = &irc_rows[row.index()];
+                        let is_sel = r.frame_idx == active_frame;
+                        row.col(|ui| {
+                            if ui
+                                .selectable_label(is_sel, format!("{}", r.step_index))
+                                .clicked()
+                            {
+                                select_frame = Some(r.frame_idx);
+                            }
+                        });
+                        row.col(|ui| {
+                            ui.monospace(format!("{:.4}", r.rxn_coord));
+                        });
+                        row.col(|ui| {
+                            ui.monospace(format!("{:.6}", r.energy_ha));
+                        });
+                        row.col(|ui| {
+                            ui.monospace(format!("{:.2e}", r.rms_force));
+                        });
+                    });
+                });
+
+            Plot::new("irc_reaction_path_plot")
+                .legend(Legend::default())
+                .x_axis_label("Reaction Coordinate (amu^1/2·a0)")
+                .y_axis_label("Energy (Ha)")
+                .label_formatter(plot_label_formatter(
+                    "Rxn Coord",
+                    "amu^1/2·a0",
+                    "Energy",
+                    "Ha",
+                ))
+                .show(&mut cols[1], |plot_ui| {
+                    let line_pts: PlotPoints<'_> = irc_rows
+                        .iter()
+                        .map(|r| [r.rxn_coord, r.energy_ha])
+                        .collect();
+                    plot_ui.line(Line::new("IRC Path", line_pts));
+                    let pt_pts: PlotPoints<'_> = irc_rows
+                        .iter()
+                        .map(|r| [r.rxn_coord, r.energy_ha])
+                        .collect();
+                    plot_ui.points(Points::new("IRC Points", pt_pts).radius(4.0));
+                });
+        });
+    }
+
+    if let Some(f) = select_frame
+        && let Some(group) = state.active_group_mut()
+        && f < group.frames.len()
+    {
+        group.active_frame = f;
+        state.fit_all_cameras();
+        state.pending_sibling_repaint = true;
+    }
+}
+
+fn draw_uv_vis(ui: &mut Ui, state: &mut WorkbenchState) {
+    let excited = active_excited_states(state);
+    if excited.is_empty() {
+        ui.label("Open an OpenQC TD-DFT/CIS `results.json` or Gaussian `.log` with Excited State transitions.");
         return;
     }
 
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    log.excited_states.len().hash(&mut h);
-    if let Some(es) = log.excited_states.first() {
+    excited.len().hash(&mut h);
+    if let Some(es) = excited.first() {
         es.energy_ev.to_bits().hash(&mut h);
     }
     state.spectra_ui.uv_min_nm.to_bits().hash(&mut h);
@@ -424,8 +1077,8 @@ fn draw_uv_vis(ui: &mut Ui, state: &mut WorkbenchState) {
         .is_none_or(|(s, _)| *s != sig)
     {
         let uv = uv_vis_spectrum(
-            "TD-DFT UV-Vis",
-            &log.excited_states,
+            "TD-DFT / CIS UV-Vis",
+            &excited,
             state.spectra_ui.uv_min_nm,
             state.spectra_ui.uv_max_nm,
             state.spectra_ui.uv_hwhm_ev,
@@ -445,7 +1098,17 @@ fn draw_uv_vis(ui: &mut Ui, state: &mut WorkbenchState) {
         }
     });
     if add_to_mix {
-        let energy = log.scf_energies_ha.last().copied().unwrap_or(0.0);
+        let energy = state
+            .active_results
+            .as_ref()
+            .map(|r| r.total_energy_ha)
+            .or_else(|| {
+                state
+                    .active_log
+                    .as_ref()
+                    .and_then(|l| l.scf_energies_ha.last().copied())
+            })
+            .unwrap_or(0.0);
         let series = uv.clone();
         state.spectra_ui.mixture.push(MixtureComponent {
             label: format!("TD-DFT #{}", state.spectra_ui.mixture.len() + 1),
@@ -457,20 +1120,19 @@ fn draw_uv_vis(ui: &mut Ui, state: &mut WorkbenchState) {
     }
 
     let uv = &state.spectra_ui.uv_cache.as_ref().unwrap().1;
-    let has_ecd = log
-        .excited_states
-        .iter()
-        .any(|e| e.rotatory_strength_cgs.is_some());
+    let has_ecd = excited.iter().any(|e| e.rotatory_strength_cgs.is_some());
     let ecd = has_ecd.then(|| {
         ecd_spectrum(
             "TD-DFT ECD",
-            &log.excited_states,
+            &excited,
             state.spectra_ui.uv_min_nm,
             state.spectra_ui.uv_max_nm,
             state.spectra_ui.uv_hwhm_ev,
         )
     });
-    if !log.ord_rotations.is_empty() {
+    if let Some(ref log) = state.active_log
+        && !log.ord_rotations.is_empty()
+    {
         ui.horizontal_wrapped(|ui| {
             ui.strong("Optical Rotation (ORD):");
             for ord in &log.ord_rotations {
@@ -500,19 +1162,44 @@ fn draw_uv_vis(ui: &mut Ui, state: &mut WorkbenchState) {
 }
 
 fn draw_nmr(ui: &mut Ui, state: &mut WorkbenchState) {
-    let Some(log) = &state.active_log else {
-        ui.label("Open a Gaussian GIAO NMR `.log` / `.out` file.");
+    let shieldings = active_nmr_shieldings(state);
+    if shieldings.is_empty() {
+        ui.label("Open an OpenQC NMR `results.json` or Gaussian GIAO NMR `.log` file.");
         return;
-    };
-    if log.nmr_shieldings.is_empty() {
-        ui.label("No `SCF GIAO Magnetic shielding tensor` block was found in the active log.");
-        return;
+    }
+
+    if !shieldings.iter().any(|s| {
+        s.element_symbol
+            .eq_ignore_ascii_case(&state.spectra_ui.nmr_element)
+    }) && let Some(first) = shieldings.first()
+    {
+        state.spectra_ui.nmr_element = first.element_symbol.clone();
+        state.spectra_ui.nmr_ref_ppm = if first.element_symbol.eq_ignore_ascii_case("H") {
+            31.8
+        } else {
+            184.0
+        };
     }
 
     ui.horizontal_wrapped(|ui| {
         ui.label("Nucleus:");
-        ui.selectable_value(&mut state.spectra_ui.nmr_element, "C".into(), "13C");
-        ui.selectable_value(&mut state.spectra_ui.nmr_element, "H".into(), "1H");
+        for (sym, lbl, default_ref) in [
+            ("C", "13C", 184.0),
+            ("H", "1H", 31.8),
+            ("O", "17O", 287.0),
+            ("N", "15N", 244.0),
+        ] {
+            if shieldings
+                .iter()
+                .any(|s| s.element_symbol.eq_ignore_ascii_case(sym))
+                && ui
+                    .selectable_label(state.spectra_ui.nmr_element.eq_ignore_ascii_case(sym), lbl)
+                    .clicked()
+            {
+                state.spectra_ui.nmr_element = sym.into();
+                state.spectra_ui.nmr_ref_ppm = default_ref;
+            }
+        }
         ui.add(
             egui::DragValue::new(&mut state.spectra_ui.nmr_ref_ppm)
                 .speed(0.5)
@@ -522,8 +1209,8 @@ fn draw_nmr(ui: &mut Ui, state: &mut WorkbenchState) {
     });
 
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    log.nmr_shieldings.len().hash(&mut h);
-    if let Some(sh) = log.nmr_shieldings.first() {
+    shieldings.len().hash(&mut h);
+    if let Some(sh) = shieldings.first() {
         sh.isotropic_ppm.to_bits().hash(&mut h);
     }
     state.spectra_ui.nmr_element.hash(&mut h);
@@ -539,7 +1226,7 @@ fn draw_nmr(ui: &mut Ui, state: &mut WorkbenchState) {
     {
         let nmr = nmr_spectrum(
             format!("{} NMR", state.spectra_ui.nmr_element),
-            &log.nmr_shieldings,
+            &shieldings,
             &state.spectra_ui.nmr_element,
             state.spectra_ui.nmr_ref_ppm,
             state.spectra_ui.nmr_fwhm_ppm,
@@ -548,13 +1235,150 @@ fn draw_nmr(ui: &mut Ui, state: &mut WorkbenchState) {
         state.spectra_ui.nmr_cache = Some((sig, nmr));
     }
     let nmr = &state.spectra_ui.nmr_cache.as_ref().unwrap().1;
-    Plot::new("nmr_plot")
-        .x_axis_label("Chemical Shift (ppm)")
-        .y_axis_label("Intensity")
-        .label_formatter(plot_label_formatter("Shift", "ppm", "Intensity", ""))
-        .show(ui, |plot_ui| {
-            let pts: PlotPoints<'_> = nmr.curve.iter().copied().collect();
-            plot_ui.line(Line::new(&nmr.name, pts));
+
+    ui.columns(2, |cols| {
+        TableBuilder::new(&mut cols[0])
+            .striped(true)
+            .column(Column::auto().at_least(48.0))
+            .column(Column::auto().at_least(44.0))
+            .column(Column::auto().at_least(96.0))
+            .column(Column::remainder())
+            .header(18.0, |mut h| {
+                h.col(|ui| {
+                    ui.strong("Atom");
+                });
+                h.col(|ui| {
+                    ui.strong("El");
+                });
+                h.col(|ui| {
+                    ui.strong("Isotropic (ppm)");
+                });
+                h.col(|ui| {
+                    ui.strong("Anisotropy (ppm)");
+                });
+            })
+            .body(|body| {
+                body.rows(18.0, shieldings.len(), |mut row| {
+                    let s = &shieldings[row.index()];
+                    row.col(|ui| {
+                        ui.label(format!("#{}", s.atom_index_1based));
+                    });
+                    row.col(|ui| {
+                        ui.label(&s.element_symbol);
+                    });
+                    row.col(|ui| {
+                        ui.monospace(format!("{:.4}", s.isotropic_ppm));
+                    });
+                    row.col(|ui| {
+                        ui.monospace(format!("{:.4}", s.anisotropy_ppm));
+                    });
+                });
+            });
+
+        Plot::new("nmr_plot")
+            .x_axis_label("Chemical Shift (ppm)")
+            .y_axis_label("Intensity")
+            .label_formatter(plot_label_formatter("Shift", "ppm", "Intensity", ""))
+            .show(&mut cols[1], |plot_ui| {
+                let pts: PlotPoints<'_> = nmr.curve.iter().copied().collect();
+                plot_ui.line(Line::new(&nmr.name, pts));
+            });
+    });
+}
+
+fn draw_charges(ui: &mut Ui, state: &mut WorkbenchState) {
+    let rows = active_charge_rows(state);
+    if rows.is_empty() {
+        ui.label("No population charges (Mulliken / ESP / NBO) loaded yet. Run or open a calculation with charges.");
+        return;
+    }
+
+    let has_mulliken = rows.iter().any(|r| r.mulliken.is_some());
+    let has_esp = rows.iter().any(|r| r.esp.is_some());
+    let has_npa = rows.iter().any(|r| r.npa.is_some());
+    let mut apply_scheme: Option<ChargeModel> = None;
+
+    ui.horizontal_wrapped(|ui| {
+        ui.strong("Atomic Population Charges (e)");
+        if has_mulliken && ui.small_button("Color 3D: Mulliken").clicked() {
+            apply_scheme = Some(ChargeModel::Mulliken);
+        }
+        if has_esp && ui.small_button("Color 3D: ESP").clicked() {
+            apply_scheme = Some(ChargeModel::Esp);
+        }
+        if has_npa && ui.small_button("Color 3D: NBO/NPA").clicked() {
+            apply_scheme = Some(ChargeModel::Nbo);
+        }
+    });
+    if let Some(esp) = state
+        .active_results
+        .as_ref()
+        .and_then(|r| r.esp_charges.as_ref())
+    {
+        ui.label(
+            RichText::new(format!(
+                "ESP Fit ({}): {} pts | RMS={:.4e} Ha | RRMS={:.4} | Dipole fitted={:.3} D / QM={:.3} D",
+                esp.kind, esp.n_grid_points, esp.rms_esp_error_ha, esp.rrms, esp.fitted_dipole_debye, esp.qm_dipole_debye
+            ))
+            .small(),
+        );
+    }
+
+    if let Some(cm) = apply_scheme {
+        for vp in state.viewports.values_mut() {
+            vp.options.color_scheme = ColorScheme::PartialCharge(cm);
+        }
+        state.pending_sibling_repaint = true;
+        state.status_message = format!("Applied {cm:?} partial charge coloring to 3D view");
+    }
+
+    ui.separator();
+    TableBuilder::new(ui)
+        .striped(true)
+        .column(Column::auto().at_least(50.0))
+        .column(Column::auto().at_least(50.0))
+        .column(Column::auto().at_least(100.0))
+        .column(Column::auto().at_least(100.0))
+        .column(Column::remainder())
+        .header(18.0, |mut h| {
+            h.col(|ui| {
+                ui.strong("Atom");
+            });
+            h.col(|ui| {
+                ui.strong("El");
+            });
+            h.col(|ui| {
+                ui.strong("Mulliken (e)");
+            });
+            h.col(|ui| {
+                ui.strong("ESP (e)");
+            });
+            h.col(|ui| {
+                ui.strong("NBO/NPA (e)");
+            });
+        })
+        .body(|body| {
+            body.rows(18.0, rows.len(), |mut row| {
+                let r = &rows[row.index()];
+                row.col(|ui| {
+                    ui.label(format!("#{}", r.atom_index_1based));
+                });
+                row.col(|ui| {
+                    ui.label(&r.symbol);
+                });
+                row.col(|ui| {
+                    ui.monospace(
+                        r.mulliken
+                            .map_or_else(|| "-".into(), |q| format!("{q:+.6}")),
+                    );
+                });
+                row.col(|ui| {
+                    ui.monospace(r.esp.map_or_else(|| "-".into(), |q| format!("{q:+.6}")));
+                });
+                row.col(|ui| {
+                    ui.monospace(r.npa.map_or_else(|| "-".into(), |q| format!("{q:+.6}")));
+                });
+            });
         });
 }
 
@@ -748,33 +1572,22 @@ pub(crate) fn plot_label_formatter(
     y_label: &'static str,
     y_unit: &'static str,
 ) -> impl Fn(&egui_plot::HoverPosition<'_>) -> Option<String> {
-    move |pos| {
-        let xu = if x_unit.is_empty() {
-            String::new()
-        } else {
-            format!(" {x_unit}")
-        };
-        let yu = if y_unit.is_empty() {
-            String::new()
-        } else {
-            format!(" {y_unit}")
-        };
-        Some(match pos {
-            egui_plot::HoverPosition::NearDataPoint {
-                plot_name,
-                position,
-                ..
-            } if !plot_name.is_empty() => format!(
-                "{plot_name}\n{x_label}: {:.4}{xu}\n{y_label}: {:.6}{yu}",
-                position.x, position.y
-            ),
-            egui_plot::HoverPosition::NearDataPoint { position, .. }
-            | egui_plot::HoverPosition::Elsewhere { position } => {
-                format!(
-                    "{x_label}: {:.4}{xu}\n{y_label}: {:.6}{yu}",
-                    position.x, position.y
-                )
-            }
-        })
+    move |pos| match pos {
+        egui_plot::HoverPosition::NearDataPoint {
+            plot_name,
+            position,
+            ..
+        } => Some(format_plot_hover_text(
+            Some(plot_name),
+            x_label,
+            x_unit,
+            y_label,
+            y_unit,
+            position.x,
+            position.y,
+        )),
+        egui_plot::HoverPosition::Elsewhere { position } => Some(format_plot_hover_text(
+            None, x_label, x_unit, y_label, y_unit, position.x, position.y,
+        )),
     }
 }

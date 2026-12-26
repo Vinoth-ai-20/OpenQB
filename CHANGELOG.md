@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.5] - 2026-12-26
+
+### Added
+
+- Feed result windows from results.json and add telemetry & cost-estimate panel (B3-B4)
+
 ## [0.1.4] - 2026-12-26
 
 ### Added

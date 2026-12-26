@@ -64,44 +64,43 @@ pub struct MoDiagram {
 
 impl MoDiagram {
     #[must_use]
-    pub fn from_fchk(fchk: &FchkData) -> Self {
-        let is_unrestricted =
-            !fchk.beta_mo_coefficients.is_empty() || !fchk.beta_orbital_energies_ha.is_empty();
-        let occ_kind = if is_unrestricted || fchk.num_alpha != fchk.num_beta {
+    pub fn from_orbital_energies(
+        title: impl Into<String>,
+        is_unrestricted: bool,
+        alpha_energies_ha: &[f64],
+        beta_energies_ha: &[f64],
+        num_alpha: usize,
+        num_beta: usize,
+    ) -> Self {
+        let occ_kind = if is_unrestricted || num_alpha != num_beta {
             OrbitalOccupancy::SinglyOccupied
         } else {
             OrbitalOccupancy::DoublyOccupied
         };
 
-        let mut alpha_orbitals = build_channel(
-            &fchk.alpha_orbital_energies_ha,
-            fchk.num_alpha,
-            SpinChannel::Alpha,
-            occ_kind,
-        );
+        let mut alpha_orbitals =
+            build_channel(alpha_energies_ha, num_alpha, SpinChannel::Alpha, occ_kind);
         assign_degeneracies(&mut alpha_orbitals, 1.5e-4);
 
-        let mut beta_orbitals = if fchk.beta_orbital_energies_ha.is_empty() {
+        let mut beta_orbitals = if beta_energies_ha.is_empty() {
             Vec::new()
         } else {
             build_channel(
-                &fchk.beta_orbital_energies_ha,
-                fchk.num_beta,
+                beta_energies_ha,
+                num_beta,
                 SpinChannel::Beta,
                 OrbitalOccupancy::SinglyOccupied,
             )
         };
         assign_degeneracies(&mut beta_orbitals, 1.5e-4);
 
-        let homo_alpha = (fchk.num_alpha > 0 && fchk.num_alpha <= alpha_orbitals.len())
-            .then_some(fchk.num_alpha);
-        let lumo_alpha = (fchk.num_alpha < alpha_orbitals.len()).then_some(fchk.num_alpha + 1);
-        let homo_beta =
-            (fchk.num_beta > 0 && fchk.num_beta <= beta_orbitals.len()).then_some(fchk.num_beta);
-        let lumo_beta = (fchk.num_beta < beta_orbitals.len()).then_some(fchk.num_beta + 1);
+        let homo_alpha = (num_alpha > 0 && num_alpha <= alpha_orbitals.len()).then_some(num_alpha);
+        let lumo_alpha = (num_alpha < alpha_orbitals.len()).then_some(num_alpha + 1);
+        let homo_beta = (num_beta > 0 && num_beta <= beta_orbitals.len()).then_some(num_beta);
+        let lumo_beta = (num_beta < beta_orbitals.len()).then_some(num_beta + 1);
 
         Self {
-            title: fchk.title.clone(),
+            title: title.into(),
             is_unrestricted,
             alpha_orbitals,
             beta_orbitals,
@@ -112,6 +111,20 @@ impl MoDiagram {
             active_space: None,
             permutation_swaps: Vec::new(),
         }
+    }
+
+    #[must_use]
+    pub fn from_fchk(fchk: &FchkData) -> Self {
+        let is_unrestricted =
+            !fchk.beta_mo_coefficients.is_empty() || !fchk.beta_orbital_energies_ha.is_empty();
+        Self::from_orbital_energies(
+            fchk.title.clone(),
+            is_unrestricted,
+            &fchk.alpha_orbital_energies_ha,
+            &fchk.beta_orbital_energies_ha,
+            fchk.num_alpha,
+            fchk.num_beta,
+        )
     }
 
     #[must_use]

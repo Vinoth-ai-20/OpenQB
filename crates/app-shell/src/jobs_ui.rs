@@ -38,6 +38,7 @@ pub enum JobsUiTab {
     ExecutionQueue,
     ClusterConfig,
     Utilities,
+    Telemetry,
 }
 
 #[derive(Debug, Clone)]
@@ -152,6 +153,7 @@ pub fn draw_current_jobs_and_prefs(ui: &mut Ui, state: &mut WorkbenchState) {
                     (JobsUiTab::ExecutionQueue, "Execution Queue"),
                     (JobsUiTab::ClusterConfig, "Cluster Setup (K8s / Slurm)"),
                     (JobsUiTab::Utilities, "Utilities (formchk / cube)"),
+                    (JobsUiTab::Telemetry, "Telemetry & Cost"),
                 ] {
                     if zed_pill(ui, &tokens, state.jobs_ui.ui_tab == tab, lbl, None).clicked() {
                         state.jobs_ui.ui_tab = tab;
@@ -211,6 +213,7 @@ pub fn draw_current_jobs_and_prefs(ui: &mut Ui, state: &mut WorkbenchState) {
         JobsUiTab::ExecutionQueue => draw_execution_queue_view(ui, state),
         JobsUiTab::ClusterConfig => draw_cluster_config_view(ui, state),
         JobsUiTab::Utilities => draw_utilities_view(ui, state),
+        JobsUiTab::Telemetry => crate::telemetry_ui::draw_telemetry_panel(ui, state),
     }
 }
 

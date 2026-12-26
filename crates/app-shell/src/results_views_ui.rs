@@ -496,7 +496,6 @@ pub fn draw_view_file_panel(ui: &mut Ui, state: &mut WorkbenchState) {
     }
 
     // Prepare display buffer cleanly without getting stuck on a stale starter `.gjf`.
-    let mut stick_bottom = false;
     let is_streaming_job = state.log_viewer_mode == crate::LogViewerMode::AutoFollowJob
         && bound_job.as_ref().is_some_and(|j| {
             matches!(
@@ -506,46 +505,59 @@ pub fn draw_view_file_panel(ui: &mut Ui, state: &mut WorkbenchState) {
         });
 
     if state.log_viewer_mode == crate::LogViewerMode::AutoFollowJob {
-        if let Some(job) = &bound_job {
-            if is_streaming_job {
-                stick_bottom = true;
-            } else if job.output_path.exists()
-                && state.last_opened_path.as_ref() == Some(&job.output_path)
-                && !state.file_viewer_text.is_empty()
-            {
-                // Show loaded completed disk log in `state.file_viewer_text`.
-            } else if job.output_path.exists()
-                && job
-                    .output_path
-                    .metadata()
-                    .is_ok_and(|m| m.len() < 8_000_000)
-                && let Ok(disk_txt) = std::fs::read_to_string(&job.output_path)
-                && !disk_txt.trim().is_empty()
-            {
-                state.last_opened_path = Some(job.output_path.clone());
-                state.file_viewer_text = disk_txt;
-            }
-        } else if let Some(group) = state.active_group() {
-            state.file_viewer_text = state.calc_setup_ui.spec.render_gjf(group);
+        let log_ready = !matches!(
+            state.log_viewer_mode,
+            crate::LogViewerMode::InputDeckPreview
+        ) && state.last_opened_path.as_ref().is_some_and(|p| p.exists());
+        if (state.log_viewer_mode == crate::LogViewerMode::OpenedFile
+            || (state.log_viewer_mode == crate::LogViewerMode::AutoFollowJob
+                && !is_streaming_job
+                && log_ready))
+            && let Some(ref lp) = state.last_opened_path.clone()
+            && lp.exists()
+        {
+            state.log_index.sync_file(lp);
         }
-    } else if state.log_viewer_mode == crate::LogViewerMode::InputDeckPreview
-        && let Some(group) = state.active_group()
-    {
-        state.file_viewer_text = state.calc_setup_ui.spec.render_gjf(group);
     }
 
+    // Virtualized file-backed log viewer for opened files & completed logs + Copy/Paste in edit buffers
     egui::Frame::new()
         .fill(tokens.elevated_surface_bg)
         .stroke(egui::Stroke::new(1.0, tokens.border_variant))
         .corner_radius(egui::CornerRadius::same(6))
         .inner_margin(egui::Margin::same(8))
         .show(ui, |ui| {
+            if !is_streaming_job && !state.file_viewer_edit_mode {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Find:").small().color(tokens.text_muted));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut state.log_index.find_query)
+                            .desired_width(180.0),
+                    );
+                    if ui.small_button("Copy All").clicked() {
+                        let txt = if state.log_viewer_mode == crate::LogViewerMode::InputDeckPreview
+                        {
+                            state.file_viewer_text.clone()
+                        } else if state.log_index.total_lines() > 0 {
+                            state.log_index.read_all_text()
+                        } else {
+                            state.file_viewer_text.clone()
+                        };
+                        if !txt.is_empty() {
+                            ui.ctx().copy_text(txt);
+                            state.status_message = "Copied viewer text to clipboard".into();
+                        }
+                    }
+                });
+                ui.separator();
+            }
+
             if is_streaming_job && let Some(job) = &bound_job {
                 let total = job.live_lines.len().max(1);
                 let row_h = 16.0_f32;
                 egui::ScrollArea::both()
                     .auto_shrink([false, false])
-                    .stick_to_bottom(stick_bottom)
+                    .stick_to_bottom(true)
                     .show_rows(ui, row_h, total, |ui, row_range| {
                         for idx in row_range {
                             let line = job
@@ -564,10 +576,75 @@ pub fn draw_view_file_panel(ui: &mut Ui, state: &mut WorkbenchState) {
                             );
                         }
                     });
+            } else if state.file_viewer_edit_mode
+                && state.log_viewer_mode != crate::LogViewerMode::AutoFollowJob
+            {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    ui.add(
+                        egui::TextEdit::multiline(&mut state.file_viewer_text)
+                            .code_editor()
+                            .desired_width(f32::INFINITY)
+                            .desired_rows(28),
+                    );
+                });
+            } else if state.log_viewer_mode != crate::LogViewerMode::InputDeckPreview
+                && state.log_index.total_lines() > 0
+            {
+                let q = state.log_index.find_query.clone();
+                let row_h = 16.0_f32;
+                if !q.trim().is_empty() {
+                    state.log_index.search_whole_file(&q);
+                    let matches = state.log_index.find_matches.clone();
+                    egui::ScrollArea::both()
+                        .id_salt("log_viewer_virtual_find")
+                        .auto_shrink([false, false])
+                        .show_rows(ui, row_h, matches.len().max(1), |ui, row_range| {
+                            for idx in row_range {
+                                if let Some(&ln) = matches.get(idx)
+                                    && let Some(line) = state
+                                        .log_index
+                                        .read_line_range(ln, ln + 1)
+                                        .into_iter()
+                                        .next()
+                                {
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(format!("{:>6}: {line}", ln + 1))
+                                                .monospace()
+                                                .size(12.0)
+                                                .color(tokens.text_accent),
+                                        )
+                                        .extend(),
+                                    );
+                                } else {
+                                    ui.label("No matching lines.");
+                                }
+                            }
+                        });
+                } else {
+                    let total = state.log_index.total_lines();
+                    egui::ScrollArea::both()
+                        .id_salt("log_viewer_virtual_rows")
+                        .auto_shrink([false, false])
+                        .show_rows(ui, row_h, total, |ui, row_range| {
+                            let lines = state
+                                .log_index
+                                .read_line_range(row_range.start, row_range.end);
+                            for line in &lines {
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(line)
+                                            .monospace()
+                                            .size(12.0)
+                                            .color(tokens.text),
+                                    )
+                                    .extend(),
+                                );
+                            }
+                        });
+                }
             } else if state.log_viewer_mode == crate::LogViewerMode::AutoFollowJob
                 && let Some(job) = &bound_job
-                && (state.last_opened_path.as_ref() != Some(&job.output_path)
-                    || state.file_viewer_text.is_empty())
             {
                 let total = job.live_lines.len().max(1);
                 let row_h = 16.0_f32;
@@ -591,17 +668,6 @@ pub fn draw_view_file_panel(ui: &mut Ui, state: &mut WorkbenchState) {
                             );
                         }
                     });
-            } else if state.file_viewer_edit_mode
-                && state.log_viewer_mode != crate::LogViewerMode::AutoFollowJob
-            {
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    ui.add(
-                        egui::TextEdit::multiline(&mut state.file_viewer_text)
-                            .code_editor()
-                            .desired_width(f32::INFINITY)
-                            .desired_rows(28),
-                    );
-                });
             } else {
                 let total_lines = state.ensure_viewer_line_ranges();
                 let row_h = 16.0_f32;

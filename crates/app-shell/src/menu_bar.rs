@@ -853,12 +853,15 @@ pub fn draw_menu_bar(ui: &mut egui::Ui, frame: &eframe::Frame, app: &mut Workben
                     ui.separator();
                     for (lbl, sub) in [
                         ("Vibrations / IR / Raman...", SpectraSubTab::IrRaman),
-                        ("NMR...", SpectraSubTab::Nmr),
+                        ("Optimization / Energy & Force...", SpectraSubTab::ScfOpt),
+                        ("Scan / IRC Paths...", SpectraSubTab::ScanIrc),
+                        ("NMR Shieldings...", SpectraSubTab::Nmr),
                         ("UV-Vis...", SpectraSubTab::UvVis),
-                        ("Optimization / Energy Plot...", SpectraSubTab::ScfOpt),
+                        ("Population Charges...", SpectraSubTab::Charges),
                         ("Mixture Editor (Boltzmann)...", SpectraSubTab::Mixture),
                         ("Isotopologues (Hessian)...", SpectraSubTab::Isotopologues),
                         ("3D Scan / Waterfall Graph...", SpectraSubTab::Graph3D),
+                        ("Telemetry & Cost Estimate...", SpectraSubTab::Telemetry),
                     ] {
                         if icon_button(ui, Icon::Spectra, lbl, tint).clicked() {
                             ui.close();
