@@ -7,22 +7,26 @@ This document covers **Sections R, S, and T** of the Phase 1 specification, conc
 ## R. Implementation Roadmap (Phases 2–7)
 
 ### Phase 2: Application Foundation & UI Prototype Gate
+
 - **2.1 GPUI + `wgpu` Prototype Gate:** Validate embedding an offscreen/shared `wgpu` 3D viewport inside GPUI across Windows, Linux (Wayland/X11), and macOS with zero CPU readback, DPI scaling, and overlay popup z-ordering. Execute fallback to `egui`/`iced` if GPUI fails stability or license checks.
 - **2.2 Cargo Workspace Bootstrap:** Create core crates (`molecule-core`, `molecule-model`, `molecule-editor`, `preferences`, `project-manager`, `structure-io`).
 - **2.3 Core IO & Persistence:** Implement `.xyz`, `.pdb` (via `pdbtbx`), `.gjf`/`.com` basic I/O, and `.oqb` workspace save/load + `UndoCommand` engine + structured `tracing` logs.
 
 ### Phase 3: Molecular Builder & Structure Editors
+
 - Element, Ring, R-Group, and Biological fragment libraries (independent open data).
 - Bond editing, `Add Valence`, `Rebond` (`rstar`), `Clean` (UFF-style minimizer).
 - Bond/Angle/Dihedral `SmartSlide`, `Inquire` mode, `Newman` projection, `Centroid`/`Invert`.
 - `Atom List` virtualized table, `Z-Matrix` editor, `Redundant Coordinate` editor, `Selection` filters, `Connection Editor` (QST2/QST3), and `PBC/Crystal` editor.
 
 ### Phase 4: 3D Molecular Visualization
+
 - `wgpu` raycasted sphere & cylinder impostor shaders (`Ball & Stick`, `CPK`, `Tube`, `Wireframe`, `ONIOM` layers).
 - Arcball camera, orthographic/perspective, fog, slab clipping, MSDF labels, `R32Uint` GPU picking, selection halos.
 - Multi-view synchronized viewports & high-DPI offscreen MSAA PNG/TIFF export.
 
 ### Phase 5: Scientific & Volumetric Visualization
+
 - Streaming `.cub` parser/writer + Rayon Marching Cubes + WBOIT transparent/solid/wireframe isosurfaces.
 - Mapped surfaces (trilinear ESP on Density), 2D contour planes, cube arithmetic (`A - B`).
 - `.fchk` parser + Interactive **MO Editor** (alpha/beta diagram, active space, `Guess=Permute`).
@@ -30,12 +34,14 @@ This document covers **Sections R, S, and T** of the Phase 1 specification, conc
 - **Vibrations** normal-mode 3D animation + **IR/Raman/VCD/ROA/NMR/UV-Vis/Anharmonic/Vibronic** spectra + **Mixture Editor** + **Isotopologues** + SVG/GIF/MP4 export.
 
 ### Phase 6: External Computational Engine Integration
+
 - Complete **Gaussian Calculation Setup** dialog (`Job Type`, `Method`, `Title`, `Link 0`, `General`, `Guess`, `NBO`, `Pop`, `PBC`, `Solvation`, `Additional Input`, live `.gjf` preview).
 - Calculation Schemes, **Quick Launch**, **Current Jobs** supervisor with live log tailing & process-tree cancellation.
 - External `formchk` and `cubegen` bridges.
 - Add second reference adapter (e.g., ORCA or xTB/Psi4) to validate the `ComputationalEngine` trait isn't Gaussian-locked.
 
 ### Phase 7: Production Readiness
+
 - Cross-platform verification (`Windows x86_64/ARM64`, `Linux x86_64/ARM64`, `macOS Apple Silicon/Intel`).
 - Fuzzing, 100k-atom & $256^3$-cube profiling, `cargo-deny` license/security audit, native installers (MSI/NSIS, AppImage/Flatpak/DEB, signed `.dmg`).
 
@@ -46,6 +52,7 @@ This document covers **Sections R, S, and T** of the Phase 1 specification, conc
 To deliver an immediately valuable, end-to-end usable scientific tool early (end of Phase 4 + core Phase 5):
 
 **MVP Scope ("Build -> Inspect -> Visualize -> Export Input"):**
+
 1. **Unified Dockable Workbench** with multi-view 3D `wgpu` impostor viewport (`Ball & Stick`, `CPK`, `Tube`, `Wireframe`), arcball camera, `Inquire`, and PNG export.
 2. **Molecular Builder:** Element/Ring/R-Group templates, bond editing, `Add Valence`, `Rebond`, `Clean`, Bond/Angle/Dihedral `SmartSlide`, `Atom List`, `Undo/Redo`.
 3. **Essential File I/O:** `.xyz`, `.pdb`, `.mol`/`.sdf`, `.gjf`/`.com` (read/write), `.cub` (load + Marching Cubes isosurface + WBOIT transparency + dual-lobe MOs), and basic `.log` reader (final geometry, opt steps, SCF energy, harmonic vibrations + IR plot + mode animation).

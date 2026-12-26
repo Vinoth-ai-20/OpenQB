@@ -131,6 +131,7 @@ This inventory catalogs standard computational chemistry workbench workflows and
 ## Detailed Feature Specifications (Per-Feature Deep Dive)
 
 To keep specifications readable while satisfying every required dimension per major feature (purpose, user interaction, data, UI, implementation, public docs, authorized observations, expected tests, complexity, confidence), detailed specifications are organized across:
+
 - **Main UI, Builder (D), Structure Editors (E), MO Editor (H), Spectra/Vibrations (I), Results Viewer (J):** [UI_SPECIFICATION.md](UI_SPECIFICATION.md) & [MOLECULAR_DATA_MODEL.md](MOLECULAR_DATA_MODEL.md)
 - **3D Display (F), Surfaces & Volumetric Data (G), Rendering Performance (P):** [RENDERING_ARCHITECTURE.md](RENDERING_ARCHITECTURE.md)
 - **Calculation Setup & Job Management (K):** [EXTERNAL_ENGINE_INTEGRATION.md](EXTERNAL_ENGINE_INTEGRATION.md)

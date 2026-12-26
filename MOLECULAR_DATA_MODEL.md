@@ -25,6 +25,7 @@ WorkspaceProject (.oqb)
 ```
 
 ### `Molecule`
+
 - `id: MoleculeId`, `title: String`, `charge: i32`, `multiplicity: u16`
 - `atoms: Vec<Atom>` (with `f64` Cartesian coords in **Ångströms** internally; `.cub`/`.fchk` Bohr values converted via exact CODATA factor `0.529177210903` Å/Bohr while preserving original file unit metadata for lossless round-trip)
 - `bonds: Vec<Bond>`
@@ -36,6 +37,7 @@ WorkspaceProject (.oqb)
 - `metadata: MoleculeMetadata` (preserved raw header comments, PDB remarks, source file path & format)
 
 ### `Atom`
+
 - `atomic_number: u8` (`0` = dummy/ghost/translation vector; distinguished by `AtomKind`)
 - `kind: AtomKind` (`Element(u8)`, `Dummy` (`X`), `Ghost` (`Bq`), `TranslationVector` (`Tv`))
 - `position: [f64; 3]` (Ångströms)
@@ -48,11 +50,13 @@ WorkspaceProject (.oqb)
 - `fragment_group: Option<u16>` (Gaussian `Fragment=N` index)
 
 ### `Bond`
+
 - `a: AtomIndex`, `b: AtomIndex`
 - `order: BondOrder` (`Single`, `Double`, `Triple`, `Quadruple`, `Aromatic`, `Half`, `Dative`, `Custom(f32)`)
 - `stereo: BondStereo` (`None`, `Up`, `Down`, `Either`)
 
 ### `UnitCell` (Periodic Boundary Conditions)
+
 - `dimension: PbcDimension` (`OneD`, `TwoD`, `ThreeD`)
 - `vectors: [[f64; 3]; 3]` (in Ångströms; active rows = 1, 2, or 3)
 - `space_group: Option<String>`
@@ -63,6 +67,7 @@ WorkspaceProject (.oqb)
 ## 3. Volumetric & MO Data Models
 
 ### `VolumetricGrid` (`volumetric-data`)
+
 - `title: String`, `subtitle: String`
 - `origin_bohr: [f64; 3]`
 - `axes_bohr: [[f64; 3]; 3]` (supports both orthogonal and non-orthogonal / monoclinic / triclinic voxel grids!)
@@ -73,12 +78,14 @@ WorkspaceProject (.oqb)
 - `chunk_min_max: Vec<(f32, f32)>` (16x16x16 brick acceleration metadata for fast isovalue culling)
 
 ### `SurfaceMesh`
+
 - `source_grid: GridId`, `isovalue: f32`, `signed_dual_lobes: bool` (`+isovalue` & `-isovalue` for MOs)
 - `vertices: Vec<[f32; 3]>`, `normals: Vec<[f32; 3]>`, `indices: Vec<u32>`
 - `mapped_scalars: Option<Vec<f32>>` (trilinearly sampled from secondary `VolumetricGrid`, e.g., ESP mapped onto Density)
 - `render_style: SurfaceStyle` (`Solid`, `Transparent(f32)`, `Wireframe`, `Contour2D`)
 
 ### `MolecularOrbitals` (`molecular-orbitals`)
+
 - `restricted: bool`
 - `alpha_energies_ha: Vec<f64>`, `beta_energies_ha: Option<Vec<f64>>`
 - `alpha_occupancies: Vec<f32>`, `beta_occupancies: Option<Vec<f32>>`
@@ -92,6 +99,7 @@ WorkspaceProject (.oqb)
 ## 4. Spectra, Vibrations & Results Data Models
 
 ### `CalculationResultSet`
+
 - `summary: CalculationSummary` (`formula`, `point_group`, `scf_energy_ha`, `zpe_ha`, `enthalpy_ha`, `free_energy_ha`, `dipole_debye: [f64; 3]`, `normal_termination: bool`, `convergence_table`)
 - `frames: Vec<TrajectoryStep>` (used for Optimization, IRC, Scan, BOMD/ADMP trajectories)
 - `vibrations: Option<VibrationalDataset>` (harmonic modes, optional anharmonic fundamentals/overtones/combinations, normal mode eigenvectors, IR/Raman/VCD/ROA intensities)
@@ -100,7 +108,9 @@ WorkspaceProject (.oqb)
 - `ord: Option<Vec<OrdPoint>>` (wavelength nm, specific rotation $[\alpha]$)
 
 ### `UndoCommand` (`molecule-editor`)
+
 Every state mutation implements:
+
 ```rust
 pub trait EditCommand: Send + Sync {
     fn label(&self) -> &str;
@@ -108,4 +118,5 @@ pub trait EditCommand: Send + Sync {
     fn revert(&mut self, group: &mut MoleculeGroup) -> Result<(), EditError>;
 }
 ```
+
 Compound commands (`CompoundCommand`) group multi-step operations (e.g., `Clean`, `Add Ring`, `Symmetrize`) into a single Undo/Redo entry.

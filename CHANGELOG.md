@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.2] - 2026-12-26
+
+### Added
+
+- Add version, markdown, and doc verification scripts and normalize docs
+
 ## [0.1.1] - 2026-12-24
 
 ### Changed

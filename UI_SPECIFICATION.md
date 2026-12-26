@@ -9,6 +9,7 @@ This specification covers **Section 4A** (Main Application Interface) and **Sect
 ## 1. Main Application Interface (Section 4A)
 
 ### Layout Architecture (Unified Dockable Workbench)
+
 - **Top Menu Bar:** `File`, `Edit`, `View`, `Build`, `Tools`, `Calculate`, `Results`, `Windows`, `Help` + Quick Command Palette (`Ctrl/Cmd+K`).
 - **Modular Dock Panels (Reorderable, Collapsible, Pop-out Optional):**
   - **Left Dock:** Molecule Hierarchy / Molecule Group Tree + Active Fragment Preview & Builder Toolstrip.
@@ -18,6 +19,7 @@ This specification covers **Section 4A** (Main Application Interface) and **Sect
 - **Active Fragment Indicator:** Persistent widget showing the currently armed element/ring/R-group/biological fragment and its hot-atom attachment point (equivalent to GaussView's Current Fragment area).
 
 ### Multi-View & Molecule Group Workflows
+
 - **Molecule Group:** A `MoleculeGroup` acts as a workspace container for one or more related structures (e.g., reactants/TS/products for QST2/QST3, optimization frames, conformers, or IRC points).
 - **Single-View vs. Multi-View:** Users can scrub frames inside one viewport OR split/open multiple viewports displaying different frames or different rendering styles of the same frame, with an optional **Synchronize Camera** toggle (`Link Views`).
 - **Context Menus & Mouse Map:**
@@ -32,6 +34,7 @@ This specification covers **Section 4A** (Main Application Interface) and **Sect
 ## D. Molecular Builder Workflow Analysis
 
 ### End-to-End Empty Workspace Construction Workflow
+
 1. **Empty State -> First Fragment:** User opens a new Molecule Group (`Ctrl+N`), clicks the **Element Fragment** tool (default `Carbon (Tetrahedral)`), and clicks anywhere in the 3D viewport. The camera places the fragment at the focal plane ($z=0$ in view space), generating a methane-like tetrahedral template (`C` + 4 `H` valences).
 2. **Iterative Grafting (Valence Replacement):** Selecting a functional group (e.g., `Phenyl` ring or `Carboxylic Acid` R-group) and clicking an existing terminal hydrogen replaces that `H` and aligns the new fragment's open valence vector along the cleaved bond axis with canonical bond distance.
 3. **Ring Fusing & Spiro Attachment:** Clicking a bond (rather than a terminal atom) with a Ring fragment fuses the ring along the shared bond (e.g., benzene -> naphthalene); clicking an atom with double-valence or spiro mode creates spiro junctions.

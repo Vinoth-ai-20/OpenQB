@@ -55,6 +55,7 @@ pub trait ComputationalEngine: Send + Sync {
 ```
 
 ### Gaussian Utilities Orchestration (`GaussianUtilities`)
+
 1. **`formchk` Bridge:** Invokes `<gauss_dir>/formchk [-3] <input.chk> <output.fchk>` on demand when user opens a `.chk` file or requests orbitals/cubes from a `.chk`.
 2. **`cubegen` Bridge:** Invokes `<gauss_dir>/cubegen <nproc> <kind> <input.fchk> <output.cub> <npts> h` (where `kind` is `MO=HOMO`, `MO=LUMO`, `MO=n`, `Density=SCF`, `Potential=SCF`, `Spin=SCF`, etc.; `npts` = Coarse `-2`, Medium `-3`, Fine `-4`, or explicit grid spec) and loads the resulting `.cub` into `volumetric-data`.
 3. **`cubman` / Internal Cube Math:** Pure-Rust cube arithmetic handles `Add`/`Subtract`/`Scale` natively without needing `cubman`, while optionally supporting `cubman` invocation for compatibility verification.

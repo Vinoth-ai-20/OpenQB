@@ -3,6 +3,7 @@
 ## 1. Deliberate Architectural Boundaries (Out of Scope)
 
 This application is an **open-source (MIT) molecular workbench and external engine frontend**. By design, it **never** implements:
+
 - Quantum chemistry computational engines (Hartree-Fock, DFT, MP2, CCSD, SCF cycles, 2-electron integral engines, or CUDA quantum chemistry kernels).
 - Proprietary Gaussian binary checkpoint (`.chk`) reverse-engineered readers. Opening a `.chk` invokes a user-configured external `formchk` binary to produce `.fchk`; standalone `.fchk` and `.cub` files work directly without Gaussian installed.
 - Proprietary GaussView icons, artwork, fragment libraries, or decompiled native code.
