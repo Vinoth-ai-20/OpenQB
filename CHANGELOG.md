@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.9] - 2026-12-28
+
+### Added
+
+- Add multi-size icons, Windows .ico embedding, viewport/About/README logo, and Linux hicolor icon packaging (Part A)
+
 ## [0.1.8] - 2026-12-26
 
 ### Changed

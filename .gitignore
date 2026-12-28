@@ -11,3 +11,5 @@ tests/local-fixtures/
 Thumbs.db
 __pycache__/
 *.pyc
+icons/openqc-*
+icons/validation-runner.*

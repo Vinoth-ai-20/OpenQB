@@ -71,6 +71,10 @@ jobs:
       - name: Build OpenQB release binary
         run: cargo build --release --locked --target ${{ matrix.target }} --bin openqb
 
+      - name: Verify Windows Executable Icon Resource
+        if: runner.os == 'Windows'
+        run: python scripts/check_win_icon.py target/${{ matrix.target }}/release/openqb.exe
+
       - name: Package Windows ZIP
         if: runner.os == 'Windows'
         shell: pwsh
@@ -89,6 +93,10 @@ jobs:
           cp "target/${{ matrix.target }}/release/${{ matrix.bin_name }}" "$stage/"
           cp README.md LICENSE NOTICE THIRD_PARTY_LICENSES "$stage/"
           cp packaging/linux/openqb.desktop "$stage/"
+          for sz in 32 64 128 256 512; do
+            mkdir -p "$stage/share/icons/hicolor/${sz}x${sz}/apps"
+            cp "icons/openqb-${sz}.png" "$stage/share/icons/hicolor/${sz}x${sz}/apps/openqb.png"
+          done
           tar -czf "dist/openqb-${{ github.ref_name }}-${{ matrix.asset_label }}.tar.gz" -C dist "openqb-${{ matrix.asset_label }}"
 
       - name: Package Linux DEB
@@ -101,6 +109,10 @@ jobs:
           cp "target/${{ matrix.target }}/release/openqb" "$deb_root/usr/bin/openqb"
           chmod 755 "$deb_root/usr/bin/openqb"
           cp packaging/linux/openqb.desktop "$deb_root/usr/share/applications/openqb.desktop"
+          for sz in 32 64 128 256 512; do
+            mkdir -p "$deb_root/usr/share/icons/hicolor/${sz}x${sz}/apps"
+            cp "icons/openqb-${sz}.png" "$deb_root/usr/share/icons/hicolor/${sz}x${sz}/apps/openqb.png"
+          done
           cp LICENSE "$deb_root/usr/share/doc/openqb/copyright"
           cp NOTICE THIRD_PARTY_LICENSES "$deb_root/usr/share/doc/openqb/"
           printf "Package: openqb\nVersion: %s\nSection: science\nPriority: optional\nArchitecture: amd64\nMaintainer: OpenQB Contributors\nDescription: Open-Source Molecular Modelling & Visualization Workbench\n" "$VER" > "$deb_root/DEBIAN/control"

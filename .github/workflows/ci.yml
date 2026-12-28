@@ -80,6 +80,10 @@ jobs:
           cargo build --release --locked --bin openqb
           ./target/release/openqb --version || ./target/release/openqb.exe --version
 
+      - name: Verify Windows Executable Icon Resource
+        if: runner.os == 'Windows'
+        run: python scripts/check_win_icon.py target/release/openqb.exe
+
   license-audit:
     name: License & Advisory Policy
     runs-on: ubuntu-latest

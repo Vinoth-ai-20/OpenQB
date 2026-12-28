@@ -1,6 +1,7 @@
 //! Main dockable desktop workbench shell (`WorkbenchApp`) styled with Zed's design system
 //! (`One Dark` / `One Light` tokens, command palette, dock rails, and floating HUD).
 
+pub mod app_icon;
 pub mod calc_setup_ui;
 pub mod command_palette;
 pub mod editors;
@@ -1374,6 +1375,7 @@ pub struct WorkbenchApp {
     pub shared_state: Arc<Mutex<WorkbenchState>>,
     pub dock_state: DockState<DockTab>,
     pub win_ever_opened: [bool; SEPARATE_WINDOWS.len()],
+    pub about_logo_texture: Option<egui::TextureHandle>,
 }
 
 pub struct WorkbenchFrameCtx<'a> {
@@ -1415,6 +1417,7 @@ impl WorkbenchApp {
             shared_state: Arc::new(Mutex::new(state)),
             dock_state,
             win_ever_opened: [false; SEPARATE_WINDOWS.len()],
+            about_logo_texture: None,
         }
     }
 }
@@ -2529,15 +2532,37 @@ impl eframe::App for WorkbenchApp {
             fctx.draw_main_ui(ui, frame);
 
             if guard.win_about_open {
+                if self.about_logo_texture.is_none()
+                    && let Ok(img) = app_icon::embedded_icon_color_image()
+                {
+                    self.about_logo_texture = Some(ctx.load_texture(
+                        "openqb_about_logo",
+                        img,
+                        egui::TextureOptions::LINEAR,
+                    ));
+                }
                 let mut open = guard.win_about_open;
                 egui::Window::new("About OpenQB")
                     .open(&mut open)
                     .collapsible(false)
                     .resizable(false)
                     .show(&ctx, |ui| {
-                        ui.heading(format!("OpenQB v{}", env!("CARGO_PKG_VERSION")));
-                        ui.label("Open-Source Molecular Workbench & External QC Visualizer");
-                        ui.label("Licensed under MIT");
+                        ui.horizontal(|ui| {
+                            if let Some(tex) = &self.about_logo_texture {
+                                ui.add(
+                                    egui::Image::from_texture(tex)
+                                        .fit_to_exact_size(egui::vec2(64.0, 64.0)),
+                                );
+                                ui.add_space(10.0);
+                            }
+                            ui.vertical(|ui| {
+                                ui.heading(format!("OpenQB v{}", env!("CARGO_PKG_VERSION")));
+                                ui.label(
+                                    "Open-Source Molecular Workbench & External QC Visualizer",
+                                );
+                                ui.label("Licensed under MIT (assets documented in docs/ASSETS.md)");
+                            });
+                        });
                         ui.separator();
                         ui.label("Gaussian and GaussView are trademarks of Gaussian, Inc. ORCA and other product names are trademarks of their owners. This project is independent and is not affiliated with, endorsed by or sponsored by any of them. It contains no proprietary software and does not require it.");
                     });
@@ -2984,7 +3009,7 @@ fn draw_separate_os_windows(
             continue;
         }
         let vp_id = egui::ViewportId::from_hash_of(spec.id);
-        let builder = egui::ViewportBuilder::default()
+        let mut builder = egui::ViewportBuilder::default()
             .with_title(spec.title)
             .with_inner_size(spec.size)
             .with_min_inner_size([480.0, 420.0])
@@ -2993,6 +3018,9 @@ fn draw_separate_os_windows(
             .with_maximize_button(spec.resizable)
             .with_close_button(true)
             .with_visible(is_open);
+        if let Ok(icon) = app_icon::embedded_icon_data() {
+            builder = builder.with_icon(Arc::new(icon));
+        }
 
         if is_open {
             let wants_focus = focus_requests.contains(&spec.id);

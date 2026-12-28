@@ -1,6 +1,7 @@
 //! Binary entrypoint for OpenQB open-source molecular workbench.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use app_shell::WorkbenchApp;
 use tracing_subscriber::EnvFilter;
@@ -20,11 +21,16 @@ fn main() -> eframe::Result<()> {
     wgpu_options.surface.present_mode = eframe::wgpu::PresentMode::AutoVsync;
     wgpu_options.surface.desired_maximum_frame_latency = Some(1);
 
+    let mut viewport = eframe::egui::ViewportBuilder::default()
+        .with_title("OpenQB - Open Molecular Workbench")
+        .with_inner_size([1440.0, 900.0]);
+    if let Ok(icon) = app_shell::app_icon::embedded_icon_data() {
+        viewport = viewport.with_icon(Arc::new(icon));
+    }
+
     let native_options = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
-        viewport: eframe::egui::ViewportBuilder::default()
-            .with_title("OpenQB - Open Molecular Workbench")
-            .with_inner_size([1440.0, 900.0]),
+        viewport,
         wgpu_options,
         depth_buffer: 32,
         ..Default::default()

@@ -1,6 +1,8 @@
+![OpenQB Logo](docs/assets/openqb.png)
+
 # OpenQB: Open-Source Molecular Workbench
 
-OpenQB is a molecular builder, viewer and job manager for OpenQC and other engines. It is an independent, **MIT-licensed**, cross-platform desktop application written in **Rust** (`egui` + `egui_dock` + `wgpu`).
+OpenQB is a molecular builder, viewer and job manager for OpenQC and other engines. It is an independent, **MIT-licensed**, cross-platform desktop application written in **Rust** (`egui` + `egui_dock` + `wgpu`). Artwork details and licenses are listed in [docs/ASSETS.md](docs/ASSETS.md).
 
 > **Strict Scope Boundary:** OpenQB is a molecular workbench and graphical frontend for user-installed external engines (`openqc`, `g16`, `g09`, `orca`, etc. - external programs you already have; not included). It intentionally **never** implements quantum chemistry computational kernels (HF, DFT, MP2, CCSD, SCF, integrals).
 >
@@ -56,7 +58,7 @@ cargo build --release --locked --bin openqb
 
 ---
 
-## Features Implemented (v<!-- version -->0.1.8<!-- /version -->)
+## Features Implemented (v<!-- version -->0.1.9<!-- /version -->)
 
 - **OpenQC `results.json` (`schema_version = 1`) Primary Integration (`gaussian-output-parser::results_json`):** Loads OpenQC `<job>.results.json` directly as the primary structured result source (keeping `.log`/`.out` parsing strictly as fallback for other engines), with explicit schema version validation and clear diagnostics.
 - **Live `event.progress` Supervision & States (`job-manager`):** Handles OpenQC `event.progress`, `event.stage`, `event.counters`, and `event.job_finished` JSON-RPC notifications; renders determinate progress bars when `fraction` is reported, animated bars with live stage messages otherwise, `stage x of y`, `index/total`, elapsed wall time & ETA, explicit `Cancelling` / `Cancelled` transitions, and `Idle` only when no job is queued/running/cancelling.

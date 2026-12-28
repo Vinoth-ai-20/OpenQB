@@ -28,6 +28,7 @@ molecule-builder = { path = "../molecule-builder" }
 molecule-core = { path = "../molecule-core" }
 molecule-editor = { path = "../molecule-editor" }
 molecule-model = { path = "../molecule-model" }
+png = { workspace = true }
 preferences = { path = "../preferences" }
 project-manager = { path = "../project-manager" }
 rfd = { workspace = true }
