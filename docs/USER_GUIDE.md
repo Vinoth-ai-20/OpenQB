@@ -1,40 +1,44 @@
 # OpenQB User Guide
 
-This guide covers configuring OpenQC, launching calculations with live progress tracking, reading result windows from `<job>.results.json`, and estimating hardware cost with user-supplied pricing tables.
+This guide covers configuring OpenQC, launching capability-driven calculations with live progress tracking, reading result windows from `<job>.results.json` (`schema_version` 1 and 2), inspecting NMR tensors and Molden/Cube orbitals, and estimating hardware cost with user-supplied pricing tables.
 
-## 1. Configuring OpenQC and `OPENQC_DFTD3_LIB`
+## 1. Configuring OpenQC, Capabilities & Optional Libraries
 
 1. Open **Preferences -> External Engines** (`Ctrl+D`).
-2. Verify or browse to your `openqc` (`openqc.exe` on Windows) binary under **OpenQC-RS (openqc)**, or click **Auto-Detect All**.
-3. If using empirical D3 dispersion (`GD3` / `GD3BJ`), set **OPENQC_DFTD3_LIB** to your shared library (`libs-dftd3-1.dll` on Windows, `libs-dftd3.so.1` on Linux) if it is not already on the system search path.
-4. Click **Refresh dispersion-info** to inspect the live `openqc dispersion-info` status lines and OpenQC version check (`>= 0.2.4` required for `event.progress`).
+   - **Window Layout (Visual Description):** Left navigation column lists Preferences categories; the right card shows one row per executable (`OpenQC-RS (openqc)`, `OPENQC_DFTD3_LIB`, Gaussian, `formchk`, `cubegen`, ORCA) with a green `Ready` or amber `Unset`/`Missing` status pill and a `Browse...` button. Below the path rows, the **OpenQC Runtime, Capabilities & Optional Libraries** section displays the detected OpenQC version, supported results schema versions (`v1` or `v1, v2`), capability source (`--capabilities` or `capabilities --json`), a 4-column **Optional Libraries Status** table for `s-dftd3`, `libxc`, and `s-dftd4` with actionable install hints, and raw `openqc dispersion-info` diagnostic lines.
+2. Verify or browse to your `openqc` (`openqc.exe` on Windows) binary under **OpenQC-RS (openqc)**, or click **Auto-Detect All**. Changing the OpenQC or `OPENQC_DFTD3_LIB` path automatically re-probes capabilities.
+3. If using empirical dispersion (`GD3` / `GD3BJ`), set **OPENQC_DFTD3_LIB** to your shared library (`libs-dftd3-1.dll` on Windows, `libs-dftd3.so.1` on Linux) if it is not already on the system path, and click **Refresh Capabilities**.
 
-## 2. Launching OpenQC Jobs
+## 2. Launching Capability-Driven OpenQC Jobs
 
 1. Open **Calculation Setup** (`Ctrl+G`) and select **OpenQC-RS (.gjf)** as the active engine.
-2. OpenQB automatically queries the configured `openqc` binary to:
-   - Check the OpenQC version (warning cleanly if older than `0.2.4` or missing `event.progress`).
-   - Populate the **Basis Set** dropdown from `openqc basis-info` with per-basis element and shell summaries on hover.
-   - Gate the **Empirical Dispersion (`s-dftd3`)** checkbox so dispersion is enabled only when `openqc dispersion-info` reports `FOUND`, displaying setup guidance in a tooltip otherwise.
-   - Enforce OpenQC's **PBC & Solv** guards (`CPCM`, `IEFPCM`, `COSMO`, and the 14 supported `SMD` solvents; blocking `Onsager`, `SCRF` with `NMR`/`MP2`/`CCSD`/`CIS`/`TD-DFT`, and `SMD` with nuclear-gradient jobs).
-3. Configure **Mem** (`%mem=`) and **Threads** (`%nprocshared=`) directly on the Setup card or in **Link 0 & Title**.
-4. Click **Run (`F5`)** to start the calculation:
-   - The bottom status bar and **Job Manager -> Execution Queue** show stage name, `stage x of y`, `index/total`, elapsed time, ETA, a determinate progress bar when `fraction` is available (or an animated bar with stage message otherwise), and explicit **Cancelling** / **Cancelled** states.
-   - **Idle** is shown only when no job is queued, running, or cancelling.
+   - **Window Layout (Visual Description):** Top toolbar holds engine pills (`Gaussian`, `ORCA`, `OpenQC-RS`), readiness indicator, `Auto-Detect`, and the right-aligned `Run` (`F5`) pill. Below any warning banners (`older OpenQC: limited options` if `--capabilities`/`capabilities --json` is absent, or version `< 0.2.4` notices), the left pane shows Job Stem, target selector (`Local` / `K8s` / `Slurm`), Work Dir, Resources (`Mem` and `Threads`), and sub-tabs (`Job Type`, `Method`, `Link 0 & Title`, `General & Guess`, `NBO & Pop`, `PBC & Solv`, `Schemes`), while the right pane streams the live `.gjf` input preview.
+2. OpenQB populates controls dynamically from `openqc --capabilities` (or `capabilities --json`):
+   - **Methods & Functionals (`Method` tab):** Experimental items carry an `[EXP]` badge; unsupported items are disabled with their reason in the hover tooltip. Free-text DFT / `libxc:<name>` functional entry validates live (`OK (built-in)`, `libxc OK`, `EXPERIMENTAL`, or `Unsupported`).
+   - **Element-Aware Basis Set Filtering (`Method` tab):** Basis sets that do not cover every element in the active molecule (for example `6-31G(d)` on a complex containing `Pd`, `Z=46`) are automatically disabled in both the dropdown and quick pills with the exact missing-element reason on hover.
+   - **Dispersion & Density Fitting (`Method` tab):** `D3(0)`, `D3(BJ)`, and `D4` pills appear dynamically from capabilities (`D4` when listed) and disable when `s-dftd3` / `s-dftd4` is absent; Density Fitting (`Off`, `DensityFit`, `RI-J`, `RI-JK`) appears when advertised.
+   - **Symmetry (`General & Guess` tab):** `NoSymm (Disable Symmetry)` reflects symmetry support from capabilities.
+   - **Solvation (`PBC & Solv` tab):** Built from capabilities (`CPCM`, `IEFPCM`, `COSMO`, and experimental `SMD`) with live SCRF guard validation.
+   - **NMR (`Job Type` tab):** Exposes **Use GIAO (London Orbitals)** when listed by capabilities and disables DFT NMR when unsupported.
+3. Click **Run (`F5`)** to start the job:
+   - The bottom status bar and **Job Manager -> Execution Queue** show stage name, `stage x of y`, `index/total`, elapsed time, ETA, a determinate bar when `fraction` is set or an animated bar with `message` otherwise, and explicit **Cancelling** / **Cancelled** states (**Idle** only when no job is running or cancelling).
 
-## 3. Reading Result Windows and Logs
+## 3. Reading Result Windows, NMR, Orbitals, Symmetry & Logs
 
-OpenQB treats `<job>.results.json` (`schema_version = 1`) as the primary data source for OpenQC results and retains `.log` / `.out` parsing strictly as a fallback for external engines (`g16`, `g09`, `orca`):
+OpenQB loads `<job>.results.json` (`schema_version = 1` or QCSchema-aligned `schema_version = 2`) primarily and uses `.log` / `.out` parsing strictly as a fallback for external engines:
 
-- **IR / Raman / Vibrations (`Results & Spectra`):** View normal modes, line-broadened IR/Raman/VPT2 anharmonic spectra, thermochemistry (`ZPE`, `H`, `G`, `S`), SVG export, and click any mode row to highlight/animate displacement vectors in 3D.
-- **Optimization / SCF:** Inspect both **Total Energy** and **Max / RMS Force** curves alongside the multi-frame geometry slider and playback controls.
-- **Scan / IRC Paths:** View PES Scan or IRC **Coordinate vs Energy** curves and select any point in the table or slider to view that exact geometry in 3D.
-- **NMR Shieldings & Population Charges:** Inspect isotropic/anisotropy NMR shifts (`1H`, `13C`, `15N`, `17O`), Mulliken, ESP (`CHELPG`/`MK`), and `NBO`-style NPA charges, and apply 3D partial charge coloring with one click.
-- **MO Editor (`Orbitals`):** Inspect orbital energy ladders and HOMO-LUMO gaps directly from `results.json` (or `.fchk` when volumetric 3D MO cube rendering is desired).
-- **Interactive Hover & Log Viewer:** Hovering over any plot reports exact `(X, Y)` values with units; **Log & Output Viewer** streams live output while running and uses the virtualized `FileLogIndex` reader for completed or opened logs with full clipboard copy/paste (`eframe` clipboard).
+- **IR / Raman / Vibrations (`Results & Spectra`):** Displays `Point Group` badge when available, vibrational symmetry `Sym` column, scaled frequencies, line-broadened IR/Raman/VPT2 anharmonic spectra, thermochemistry (`ZPE`, `H`, `G`, `S`), SVG export, and click-to-animate 3D displacement vectors.
+- **Optimization / SCF & Scan / IRC Paths:** Plots Total Energy alongside Max/RMS Force vs step, plus Scan/IRC Coordinate vs Energy with a geometry slider and clickable point table that updates the 3D molecule frame immediately.
+- **NMR Window (`NMR` tab):**
+  - **Window Layout (Visual Description):** Top controls show Point Group, `Method: GIAO` badge, active nucleus pills (`1H`, `13C`, `15N`, `17O`, `19F`, `31P`), user-editable `Ref ppm` input, a one-click **Use OpenQC TMS** button whenever OpenQC provides a reference value, FWHM slider, **Sticks** toggle, `Lorentz`/`Gauss` shape selector, and **Export CSV...**, **Export PNG...**, and **Export SVG...** buttons. Left column lists every atom with chemical shift (`delta = ref - sigma`), isotropic shielding, anisotropy, and clicking any row reveals its eigenvalues (`[e1, e2, e3]`), diamagnetic/paramagnetic breakdown, and full `3x3` shielding tensor (`tensor_ppm`). Right column renders the interactive stick + broadened spectrum with `(Shift, Intensity)` hover values.
+- **Orbitals, Molden/Cube Files & Symmetry (`MO Editor` & `Surfaces`):**
+  - Opening `.results.json` automatically discovers sibling `.molden` and `.cub`/`.cube` files (or explicit artifact paths inside the JSON) and attaches molecular **Point Group** (`PG: ...` in status bar and MO header) plus per-orbital **Irrep** labels in the MO table.
+  - Opening `.fchk` or `.molden` enables direct 3D GTO evaluation inside **MO Editor -> Render 3D MO #N**, pushing dual-lobe Marching Cubes isosurfaces into the **Surfaces & Contours** panel (`Solid`, `Transparent`, `Wireframe`, mapped ESP, and 2D contour slices).
+- **About Dialog & Application Icon:** Open **Help -> About OpenQB...** to inspect the embedded 256x256 application logo, build version, and MIT / attribution notices.
+- **Log & Output Viewer:** Streams live job lines while running and switches to the virtualized `FileLogIndex` reader for completed or opened logs with `eframe` clipboard copy/paste.
 
 ## 4. Telemetry and Cost Estimation
 
 1. Open **Results & Spectra -> Telemetry & Cost** (or **Job Manager -> Telemetry & Cost**).
-2. Inspect structured CPU, Memory, Disk, GPU, Energy, and Cost Basis fields loaded from `<job>.telemetry.json`. Any modeled power or billing metrics are explicitly marked `estimated`.
-3. Click **Cost (prices.toml)...** and choose your own TOML price table file (OpenQB never bundles pricing tables). OpenQB invokes `openqc cost-estimate <telemetry.json> --prices <your_prices.toml>` and displays the itemized breakdown marked `estimated`.
+2. Inspect structured CPU, Memory, Disk, GPU, Energy, and Cost Basis fields loaded from `<job>.telemetry.json`. Modeled power or billing metrics are labeled `estimated`.
+3. Click **Cost (prices.toml)...** and pick your own TOML pricing file (OpenQB never bundles pricing tables). OpenQB invokes `openqc cost-estimate <telemetry.json> --prices <your_prices.toml>` and labels all computed costs `estimated`.

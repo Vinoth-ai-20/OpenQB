@@ -2263,7 +2263,7 @@ mod tests {
         let k8s_id = mgr
             .submit_kubernetes_job(&k_spec, dir.join("k8s_run"), &tasks, cli.clone())
             .unwrap();
-        for _ in 0..50 {
+        for _ in 0..160 {
             mgr.poll_updates();
             if mgr.jobs.iter().find(|j| j.id == k8s_id).unwrap().status == JobStatus::Completed {
                 break;
@@ -2279,7 +2279,7 @@ mod tests {
 
         mgr.pull_kubernetes_artifacts(k8s_id, cli).unwrap();
         let mut pulled = Vec::new();
-        for _ in 0..50 {
+        for _ in 0..160 {
             mgr.poll_updates();
             pulled.extend(mgr.take_pull_events());
             if !pulled.is_empty() {

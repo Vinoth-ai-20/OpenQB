@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.13] - 2026-12-28
+
+### Changed
+
+- Update user guide, known limitations, and license inventory for release (Part D2-D3)
+
 ## [0.1.12] - 2026-12-28
 
 ### Added

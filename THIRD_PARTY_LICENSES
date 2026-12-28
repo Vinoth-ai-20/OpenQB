@@ -4605,28 +4605,28 @@ SOFTWARE.
                 <h3 id="MIT">MIT License</h3>
                 <h4>Used by:</h4>
                 <ul class="license-used-by">
-                    <li><a href=" https://crates.io/crates/app-shell ">app-shell 0.1.0</a></li>
-                    <li><a href=" https://crates.io/crates/external-engine-adapter ">external-engine-adapter 0.1.0</a></li>
-                    <li><a href=" https://crates.io/crates/gaussian-io ">gaussian-io 0.1.0</a></li>
-                    <li><a href=" https://crates.io/crates/gaussian-output-parser ">gaussian-output-parser 0.1.0</a></li>
-                    <li><a href=" https://crates.io/crates/image-export ">image-export 0.1.0</a></li>
-                    <li><a href=" https://crates.io/crates/job-manager ">job-manager 0.1.0</a></li>
-                    <li><a href=" https://crates.io/crates/molecular-geometry ">molecular-geometry 0.1.0</a></li>
-                    <li><a href=" https://crates.io/crates/molecular-orbitals ">molecular-orbitals 0.1.0</a></li>
-                    <li><a href=" https://crates.io/crates/molecular-renderer ">molecular-renderer 0.1.0</a></li>
-                    <li><a href=" https://crates.io/crates/molecular-selection ">molecular-selection 0.1.0</a></li>
-                    <li><a href=" https://crates.io/crates/molecular-visualization ">molecular-visualization 0.1.0</a></li>
-                    <li><a href=" https://crates.io/crates/molecule-builder ">molecule-builder 0.1.0</a></li>
-                    <li><a href=" https://crates.io/crates/molecule-core ">molecule-core 0.1.0</a></li>
-                    <li><a href=" https://crates.io/crates/molecule-editor ">molecule-editor 0.1.0</a></li>
-                    <li><a href=" https://crates.io/crates/molecule-model ">molecule-model 0.1.0</a></li>
-                    <li><a href=" https://crates.io/crates/openqb ">openqb 0.1.0</a></li>
-                    <li><a href=" https://crates.io/crates/preferences ">preferences 0.1.0</a></li>
-                    <li><a href=" https://crates.io/crates/project-manager ">project-manager 0.1.0</a></li>
-                    <li><a href=" https://crates.io/crates/spectra-viewer ">spectra-viewer 0.1.0</a></li>
-                    <li><a href=" https://crates.io/crates/structure-io ">structure-io 0.1.0</a></li>
-                    <li><a href=" https://crates.io/crates/vibration-viewer ">vibration-viewer 0.1.0</a></li>
-                    <li><a href=" https://crates.io/crates/volumetric-data ">volumetric-data 0.1.0</a></li>
+                    <li><a href=" https://crates.io/crates/app-shell ">app-shell 0.1.12</a></li>
+                    <li><a href=" https://crates.io/crates/external-engine-adapter ">external-engine-adapter 0.1.12</a></li>
+                    <li><a href=" https://crates.io/crates/gaussian-io ">gaussian-io 0.1.12</a></li>
+                    <li><a href=" https://crates.io/crates/gaussian-output-parser ">gaussian-output-parser 0.1.12</a></li>
+                    <li><a href=" https://crates.io/crates/image-export ">image-export 0.1.12</a></li>
+                    <li><a href=" https://crates.io/crates/job-manager ">job-manager 0.1.12</a></li>
+                    <li><a href=" https://crates.io/crates/molecular-geometry ">molecular-geometry 0.1.12</a></li>
+                    <li><a href=" https://crates.io/crates/molecular-orbitals ">molecular-orbitals 0.1.12</a></li>
+                    <li><a href=" https://crates.io/crates/molecular-renderer ">molecular-renderer 0.1.12</a></li>
+                    <li><a href=" https://crates.io/crates/molecular-selection ">molecular-selection 0.1.12</a></li>
+                    <li><a href=" https://crates.io/crates/molecular-visualization ">molecular-visualization 0.1.12</a></li>
+                    <li><a href=" https://crates.io/crates/molecule-builder ">molecule-builder 0.1.12</a></li>
+                    <li><a href=" https://crates.io/crates/molecule-core ">molecule-core 0.1.12</a></li>
+                    <li><a href=" https://crates.io/crates/molecule-editor ">molecule-editor 0.1.12</a></li>
+                    <li><a href=" https://crates.io/crates/molecule-model ">molecule-model 0.1.12</a></li>
+                    <li><a href=" https://crates.io/crates/openqb ">openqb 0.1.12</a></li>
+                    <li><a href=" https://crates.io/crates/preferences ">preferences 0.1.12</a></li>
+                    <li><a href=" https://crates.io/crates/project-manager ">project-manager 0.1.12</a></li>
+                    <li><a href=" https://crates.io/crates/spectra-viewer ">spectra-viewer 0.1.12</a></li>
+                    <li><a href=" https://crates.io/crates/structure-io ">structure-io 0.1.12</a></li>
+                    <li><a href=" https://crates.io/crates/vibration-viewer ">vibration-viewer 0.1.12</a></li>
+                    <li><a href=" https://crates.io/crates/volumetric-data ">volumetric-data 0.1.12</a></li>
                     <li><a href=" https://github.com/AccessKit/accesskit ">accesskit 0.25.2</a></li>
                     <li><a href=" https://github.com/AccessKit/accesskit ">accesskit_atspi_common 0.21.1</a></li>
                     <li><a href=" https://github.com/AccessKit/accesskit ">accesskit_consumer 0.39.2</a></li>
@@ -6256,3 +6256,4 @@ the following restrictions:
 </body>
 
 </html>
+
