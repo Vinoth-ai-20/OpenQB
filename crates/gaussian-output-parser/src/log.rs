@@ -53,6 +53,14 @@ pub struct NmrShielding {
     pub element_symbol: String,
     pub isotropic_ppm: f64,
     pub anisotropy_ppm: f64,
+    #[serde(default)]
+    pub eigenvalues_ppm: Option<[f64; 3]>,
+    #[serde(default)]
+    pub tensor_ppm: Option<[f64; 9]>,
+    #[serde(default)]
+    pub diamagnetic_iso_ppm: Option<f64>,
+    #[serde(default)]
+    pub paramagnetic_iso_ppm: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -103,6 +111,8 @@ pub struct GaussianLogData {
     pub ord_rotations: Vec<OrdRotation>,
     #[serde(default)]
     pub pcm_summary: Option<PcmSummary>,
+    #[serde(default)]
+    pub point_group: Option<String>,
     pub dipole_debye: Option<[f64; 3]>,
     pub dipole_total_debye: Option<f64>,
 }
@@ -151,6 +161,7 @@ pub fn parse_log_reader<R: BufRead>(
     let mut pending_rotatory_strengths: Vec<(usize, f64)> = Vec::new();
     let mut ord_rotations: Vec<OrdRotation> = Vec::new();
     let mut pcm_summary: Option<PcmSummary> = None;
+    let mut point_group: Option<String> = None;
     let mut dipole_debye: Option<[f64; 3]> = None;
     let mut dipole_total_debye: Option<f64> = None;
     let mut last_mulliken: Vec<f64> = Vec::new();
@@ -502,6 +513,18 @@ pub fn parse_log_reader<R: BufRead>(
             continue;
         }
 
+        if let Some(rest) = trimmed.strip_prefix("Full point group") {
+            if let Some(pg) = rest.split_whitespace().next() {
+                point_group = Some(pg.to_string());
+            }
+        } else if let Some(rest) = trimmed.strip_prefix("Framework group")
+            && point_group.is_none()
+            && let Some(pg) = rest.split('[').next().map(str::trim)
+            && !pg.is_empty()
+        {
+            point_group = Some(pg.to_string());
+        }
+
         if trimmed.starts_with("SCF GIAO Magnetic shielding tensor") {
             nmr_shieldings.clear();
             in_nmr_section = true;
@@ -672,6 +695,7 @@ pub fn parse_log_reader<R: BufRead>(
         excited_states,
         ord_rotations,
         pcm_summary,
+        point_group,
         dipole_debye,
         dipole_total_debye,
     })
@@ -697,6 +721,10 @@ fn parse_nmr_isotropic_line(trimmed: &str) -> Option<NmrShielding> {
         element_symbol,
         isotropic_ppm,
         anisotropy_ppm: aniso_ppm,
+        eigenvalues_ppm: None,
+        tensor_ppm: None,
+        diamagnetic_iso_ppm: None,
+        paramagnetic_iso_ppm: None,
     })
 }
 

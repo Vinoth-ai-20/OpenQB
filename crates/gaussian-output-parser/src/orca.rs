@@ -352,6 +352,7 @@ pub fn parse_orca_out_reader<R: BufRead>(
         excited_states,
         ord_rotations: Vec::new(),
         pcm_summary: None,
+        point_group: None,
         dipole_debye,
         dipole_total_debye,
     })

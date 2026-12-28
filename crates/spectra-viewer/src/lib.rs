@@ -599,6 +599,205 @@ fn escape_xml(s: &str) -> String {
         .replace('>', "&gt;")
 }
 
+/// Export NMR shieldings, chemical shifts (`delta = ref - iso`), and 3x3 tensors to CSV.
+#[must_use]
+pub fn export_nmr_csv(
+    shieldings: &[NmrShielding],
+    selected_element: &str,
+    user_ref_ppm: f64,
+    tms_refs: &[(String, f64)],
+) -> String {
+    let mut csv = String::from(
+        "Atom,Element,Isotropic_ppm,Anisotropy_ppm,Shift_ppm,Reference_ppm,Diamagnetic_ppm,Paramagnetic_ppm,Eig1_ppm,Eig2_ppm,Eig3_ppm,Txx,Txy,Txz,Tyx,Tyy,Tyz,Tzx,Tzy,Tzz\n",
+    );
+    let fmt_opt = |v: Option<f64>| v.map_or_else(String::new, |x| format!("{x:.6}"));
+    for s in shieldings {
+        let ref_val = if s.element_symbol.eq_ignore_ascii_case(selected_element) {
+            Some(user_ref_ppm)
+        } else {
+            tms_refs
+                .iter()
+                .find(|(el, _)| el.eq_ignore_ascii_case(&s.element_symbol))
+                .map(|(_, v)| *v)
+        };
+        let shift = ref_val.map(|r| r - s.isotropic_ppm);
+        let eigs = s.eigenvalues_ppm;
+        let t = s.tensor_ppm;
+        let _ = writeln!(
+            csv,
+            "{},{},{:.6},{:.6},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+            s.atom_index_1based,
+            s.element_symbol,
+            s.isotropic_ppm,
+            s.anisotropy_ppm,
+            fmt_opt(shift),
+            fmt_opt(ref_val),
+            fmt_opt(s.diamagnetic_iso_ppm),
+            fmt_opt(s.paramagnetic_iso_ppm),
+            fmt_opt(eigs.map(|e| e[0])),
+            fmt_opt(eigs.map(|e| e[1])),
+            fmt_opt(eigs.map(|e| e[2])),
+            fmt_opt(t.map(|m| m[0])),
+            fmt_opt(t.map(|m| m[1])),
+            fmt_opt(t.map(|m| m[2])),
+            fmt_opt(t.map(|m| m[3])),
+            fmt_opt(t.map(|m| m[4])),
+            fmt_opt(t.map(|m| m[5])),
+            fmt_opt(t.map(|m| m[6])),
+            fmt_opt(t.map(|m| m[7])),
+            fmt_opt(t.map(|m| m[8])),
+        );
+    }
+    csv
+}
+
+/// Render one or more `SpectrumSeries` (with optional stick peaks) to an encoded PNG byte buffer.
+#[must_use]
+pub fn export_spectrum_png(
+    series_list: &[&SpectrumSeries],
+    show_sticks: bool,
+    width: u32,
+    height: u32,
+) -> Vec<u8> {
+    let w = width.max(200);
+    let h = height.max(150);
+    let mut pixels = vec![255u8; (w as usize) * (h as usize) * 4];
+
+    let ml = 60_i32;
+    let mr = 24_i32;
+    let mt = 28_i32;
+    let mb = 40_i32;
+    let pw = (w as i32 - ml - mr).max(60) as f64;
+    let ph = (h as i32 - mt - mb).max(50) as f64;
+
+    let draw_px = |buf: &mut [u8], x: i32, y: i32, col: [u8; 4]| {
+        if x >= 0 && y >= 0 && (x as u32) < w && (y as u32) < h {
+            let idx = ((y as usize) * (w as usize) + (x as usize)) * 4;
+            buf[idx..idx + 4].copy_from_slice(&col);
+        }
+    };
+    let draw_line = |buf: &mut [u8], x0: f64, y0: f64, x1: f64, y1: f64, col: [u8; 4]| {
+        let dx = x1 - x0;
+        let dy = y1 - y0;
+        let steps = dx.abs().max(dy.abs()).ceil().max(1.0) as i32;
+        for step in 0..=steps {
+            let t = step as f64 / steps as f64;
+            let px = (x0 + dx * t).round() as i32;
+            let py = (y0 + dy * t).round() as i32;
+            draw_px(buf, px, py, col);
+        }
+    };
+
+    // Plot frame border
+    let frame_col = [55, 65, 81, 255];
+    draw_line(
+        &mut pixels,
+        ml as f64,
+        mt as f64,
+        ml as f64 + pw,
+        mt as f64,
+        frame_col,
+    );
+    draw_line(
+        &mut pixels,
+        ml as f64,
+        mt as f64 + ph,
+        ml as f64 + pw,
+        mt as f64 + ph,
+        frame_col,
+    );
+    draw_line(
+        &mut pixels,
+        ml as f64,
+        mt as f64,
+        ml as f64,
+        mt as f64 + ph,
+        frame_col,
+    );
+    draw_line(
+        &mut pixels,
+        ml as f64 + pw,
+        mt as f64,
+        ml as f64 + pw,
+        mt as f64 + ph,
+        frame_col,
+    );
+
+    let mut x_min = f64::INFINITY;
+    let mut x_max = f64::NEG_INFINITY;
+    let mut y_max = 1e-6_f64;
+    for s in series_list {
+        for &[x, y] in &s.curve {
+            x_min = x_min.min(x);
+            x_max = x_max.max(x);
+            y_max = y_max.max(y);
+        }
+        for st in &s.sticks {
+            x_min = x_min.min(st.position);
+            x_max = x_max.max(st.position);
+            y_max = y_max.max(st.intensity);
+        }
+    }
+    if !x_min.is_finite() {
+        x_min = 0.0;
+        x_max = 1.0;
+    }
+    if (x_max - x_min).abs() < 1e-6 {
+        x_max = x_min + 1.0;
+    }
+    y_max *= 1.08;
+    let invert_x = series_list.first().is_some_and(|s| s.invert_x);
+
+    let map_x = |x: f64| -> f64 {
+        let t = (x - x_min) / (x_max - x_min);
+        let u = if invert_x { 1.0 - t } else { t };
+        ml as f64 + u * pw
+    };
+    let map_y = |y: f64| -> f64 {
+        let t = (y / y_max).clamp(0.0, 1.0);
+        mt as f64 + ph * (1.0 - t)
+    };
+
+    let palette = [
+        [29, 78, 216, 255],
+        [220, 38, 38, 255],
+        [5, 150, 105, 255],
+        [124, 58, 237, 255],
+    ];
+    for (idx, s) in series_list.iter().enumerate() {
+        let col = palette[idx % palette.len()];
+        if show_sticks {
+            let stick_col = [217, 119, 6, 255];
+            let y_base = map_y(0.0);
+            for st in &s.sticks {
+                let x = map_x(st.position);
+                let y = map_y(st.intensity);
+                draw_line(&mut pixels, x, y_base, x, y, stick_col);
+                draw_line(&mut pixels, x + 1.0, y_base, x + 1.0, y, stick_col);
+            }
+        }
+        for pair in s.curve.windows(2) {
+            let x0 = map_x(pair[0][0]);
+            let y0 = map_y(pair[0][1]);
+            let x1 = map_x(pair[1][0]);
+            let y1 = map_y(pair[1][1]);
+            draw_line(&mut pixels, x0, y0, x1, y1, col);
+            draw_line(&mut pixels, x0, y0 + 1.0, x1, y1 + 1.0, col);
+        }
+    }
+
+    let mut out = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut out, w, h);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        if let Ok(mut writer) = encoder.write_header() {
+            let _ = writer.write_image_data(&pixels);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -617,6 +816,10 @@ mod tests {
 
         let svg = export_spectra_svg(&[&ir], "Water IR", 900.0, 500.0);
         assert!(svg.contains("<svg") && svg.contains("polyline"));
+
+        let png_bytes = export_spectrum_png(&[&ir], true, 640, 360);
+        assert!(png_bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+        assert!(png_bytes.len() > 500);
     }
 
     #[test]
@@ -638,6 +841,11 @@ mod tests {
             LineShape::Lorentzian,
         );
         assert!((nmr.sticks[0].position - 134.0).abs() < 1e-6);
+
+        let csv = export_nmr_csv(&log.nmr_shieldings, "C", 184.0, &[("H".into(), 31.8)]);
+        assert!(csv.contains("Atom,Element,Isotropic_ppm"));
+        assert!(csv.contains("1,C,50.000000,10.000000,134.000000,184.000000"));
+        assert!(csv.contains("2,H,29.500000,4.000000,2.300000,31.800000"));
 
         let uv = uv_vis_spectrum("UV-Vis", &log.excited_states, 180.0, 400.0, 0.3);
         let peak_y = uv.curve.iter().map(|p| p[1]).fold(0.0_f64, f64::max);

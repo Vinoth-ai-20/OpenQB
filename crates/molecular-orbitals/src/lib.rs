@@ -33,6 +33,8 @@ pub struct MolecularOrbital {
     pub spin: SpinChannel,
     pub energy_ha: f64,
     pub occupancy: OrbitalOccupancy,
+    #[serde(default)]
+    pub irrep: Option<String>,
     /// Shared identifier for degenerate orbitals within `1e-4` Ha so diagrams offset them cleanly.
     pub degeneracy_group: usize,
     pub degeneracy_slot: usize,
@@ -111,6 +113,30 @@ impl MoDiagram {
             active_space: None,
             permutation_swaps: Vec::new(),
         }
+    }
+
+    /// Attaches symmetry irrep labels (`"1a1"`, `"1b2"`, etc.) to alpha/beta orbitals when present.
+    #[must_use]
+    pub fn with_irreps(mut self, alpha_irreps: &[String], beta_irreps: &[String]) -> Self {
+        for (i, mo) in self.alpha_orbitals.iter_mut().enumerate() {
+            if let Some(sym) = alpha_irreps
+                .get(i)
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+            {
+                mo.irrep = Some(sym.to_string());
+            }
+        }
+        for (i, mo) in self.beta_orbitals.iter_mut().enumerate() {
+            if let Some(sym) = beta_irreps
+                .get(i)
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+            {
+                mo.irrep = Some(sym.to_string());
+            }
+        }
+        self
     }
 
     #[must_use]
@@ -223,20 +249,26 @@ impl MoDiagram {
 
     #[must_use]
     pub fn label_for_alpha(&self, index_1based: usize) -> String {
+        let irrep = self
+            .alpha_orbitals
+            .get(index_1based.saturating_sub(1))
+            .and_then(|m| m.irrep.as_deref())
+            .map(|s| format!(" [{s}]"))
+            .unwrap_or_default();
         if Some(index_1based) == self.homo_alpha {
-            format!("MO {index_1based} (HOMO)")
+            format!("MO {index_1based} (HOMO){irrep}")
         } else if Some(index_1based) == self.lumo_alpha {
-            format!("MO {index_1based} (LUMO)")
+            format!("MO {index_1based} (LUMO){irrep}")
         } else if let Some(h) = self.homo_alpha {
             if index_1based < h {
-                format!("MO {index_1based} (HOMO-{})", h - index_1based)
+                format!("MO {index_1based} (HOMO-{}){irrep}", h - index_1based)
             } else if let Some(l) = self.lumo_alpha {
-                format!("MO {index_1based} (LUMO+{})", index_1based - l)
+                format!("MO {index_1based} (LUMO+{}){irrep}", index_1based - l)
             } else {
-                format!("MO {index_1based}")
+                format!("MO {index_1based}{irrep}")
             }
         } else {
-            format!("MO {index_1based}")
+            format!("MO {index_1based}{irrep}")
         }
     }
 
@@ -370,6 +402,7 @@ fn build_channel(
                 } else {
                     OrbitalOccupancy::Virtual
                 },
+                irrep: None,
                 degeneracy_group: idx,
                 degeneracy_slot: 0,
                 degeneracy_count: 1,

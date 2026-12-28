@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.11] - 2026-12-28
+
+### Added
+
+- Add schema_version 2 QCSchema loader, NMR tensors/TMS/CSV/PNG export, Molden orbital/isosurface loading, and symmetry labels (Part C)
+
 ## [0.1.10] - 2026-12-28
 
 ### Added

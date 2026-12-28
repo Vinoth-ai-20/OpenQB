@@ -13,6 +13,7 @@ use crate::help_system::{HelpTopic, with_tip};
 
 pub struct MoEditorUiState {
     pub diagram: Option<MoDiagram>,
+    pub point_group: Option<String>,
     pub selected_mo: Option<usize>,
     pub swap_partner_mo: Option<usize>,
     pub min_ev: f64,
@@ -25,6 +26,7 @@ impl Default for MoEditorUiState {
     fn default() -> Self {
         Self {
             diagram: None,
+            point_group: None,
             selected_mo: None,
             swap_partner_mo: None,
             min_ev: -25.0,
@@ -48,7 +50,8 @@ impl MoEditorUiState {
             &orb.beta_energies_ha,
             orb.n_alpha,
             orb.n_beta,
-        );
+        )
+        .with_irreps(&orb.alpha_irreps, &orb.beta_irreps);
         if let (Some(h), Some(l)) = (diag.homo_alpha, diag.lumo_alpha) {
             self.selected_mo = Some(h);
             self.swap_partner_mo = Some(l);
@@ -118,6 +121,14 @@ pub fn draw_mo_editor(ui: &mut Ui, state: &mut WorkbenchState) {
     };
 
     ui.horizontal_wrapped(|ui| {
+        if let Some(pg) = state.mo_ui.point_group.as_deref().or_else(|| {
+            state
+                .active_results
+                .as_ref()
+                .and_then(|r| r.point_group.as_deref())
+        }) {
+            ui.strong(format!("Point Group: {pg} |"));
+        }
         if let Some(gap) = diag.homo_lumo_gap_ev() {
             ui.strong(format!("HOMO-LUMO Gap: {gap:.2} eV"));
         }
@@ -310,11 +321,15 @@ pub fn draw_mo_editor(ui: &mut Ui, state: &mut WorkbenchState) {
             .striped(true)
             .max_scroll_height(240.0)
             .column(Column::auto().at_least(110.0))
-            .column(Column::auto().at_least(75.0))
+            .column(Column::auto().at_least(56.0))
+            .column(Column::auto().at_least(50.0))
             .column(Column::remainder())
             .header(18.0, |mut h| {
                 h.col(|ui| {
                     ui.strong("Orbital");
+                });
+                h.col(|ui| {
+                    ui.strong("Irrep");
                 });
                 h.col(|ui| {
                     ui.strong("Occ");
@@ -334,6 +349,9 @@ pub fn draw_mo_editor(ui: &mut Ui, state: &mut WorkbenchState) {
                         if ui.selectable_label(selected, lbl).clicked() {
                             state.mo_ui.selected_mo = Some(mo.index_1based);
                         }
+                    });
+                    row.col(|ui| {
+                        ui.monospace(mo.irrep.as_deref().unwrap_or("-"));
                     });
                     row.col(|ui| {
                         let occ = match mo.occupancy {

@@ -15,8 +15,8 @@ use gaussian_output_parser::{
 use molecular_visualization::ColorScheme;
 use molecule_model::ChargeModel;
 use spectra_viewer::{
-    LineShape, MixtureComponent, SpectrumSeries, boltzmann_weights, ecd_spectrum,
-    export_spectra_svg, ir_spectrum_from_modes, mix_spectra, nmr_spectrum,
+    LineShape, MixtureComponent, SpectrumSeries, boltzmann_weights, ecd_spectrum, export_nmr_csv,
+    export_spectra_svg, export_spectrum_png, ir_spectrum_from_modes, mix_spectra, nmr_spectrum,
     raman_spectrum_from_modes, uv_vis_spectrum, vcd_spectrum,
 };
 use vibration_viewer::{default_atomic_masses, recalculate_isotopologue_modes, scale_modes};
@@ -57,6 +57,8 @@ pub struct SpectraUiState {
     pub nmr_element: String,
     pub nmr_ref_ppm: f64,
     pub nmr_fwhm_ppm: f64,
+    pub show_nmr_sticks: bool,
+    pub nmr_selected_atom_idx: Option<usize>,
     pub mixture_temp_k: f64,
     pub mixture: Vec<MixtureComponent>,
     pub custom_masses: Vec<f64>,
@@ -86,6 +88,8 @@ impl Default for SpectraUiState {
             nmr_element: "C".into(),
             nmr_ref_ppm: 184.0,
             nmr_fwhm_ppm: 1.5,
+            show_nmr_sticks: true,
+            nmr_selected_atom_idx: None,
             mixture_temp_k: 298.15,
             mixture: Vec::new(),
             custom_masses: Vec::new(),
@@ -663,6 +667,15 @@ fn draw_ir_raman(ui: &mut Ui, state: &mut WorkbenchState) {
         }
     });
 
+    let tokens = &state.theme_tokens;
+    if let Some(pg) = state.active_point_group() {
+        ui.label(
+            RichText::new(format!("Point Group: {pg}"))
+                .small()
+                .strong()
+                .color(tokens.text_accent),
+        );
+    }
     if let Some(ref tc) = thermo {
         let tokens = &state.theme_tokens;
         Frame::new()
@@ -694,18 +707,23 @@ fn draw_ir_raman(ui: &mut Ui, state: &mut WorkbenchState) {
             });
     }
 
+    let has_mode_sym = scaled.iter().any(|m| !m.symmetry.trim().is_empty());
     ui.columns(2, |cols| {
         if !scaled.is_empty() {
             let modes_by_idx = &modes;
             TableBuilder::new(&mut cols[0])
                 .striped(true)
                 .column(Column::auto().at_least(38.0))
-                .column(Column::auto().at_least(86.0))
-                .column(Column::auto().at_least(72.0))
+                .column(Column::auto().at_least(54.0))
+                .column(Column::auto().at_least(80.0))
+                .column(Column::auto().at_least(70.0))
                 .column(Column::remainder())
                 .header(18.0, |mut h| {
                     h.col(|ui| {
                         ui.strong("Mode");
+                    });
+                    h.col(|ui| {
+                        ui.strong(if has_mode_sym { "Sym" } else { "-" });
                     });
                     h.col(|ui| {
                         ui.strong("Freq (cm⁻¹)");
@@ -731,6 +749,13 @@ fn draw_ir_raman(ui: &mut Ui, state: &mut WorkbenchState) {
                                 state.selected_mode_index = Some(idx);
                                 state.pending_sibling_repaint = true;
                             }
+                        });
+                        row.col(|ui| {
+                            ui.monospace(if m.symmetry.trim().is_empty() {
+                                "-"
+                            } else {
+                                m.symmetry.trim()
+                            });
                         });
                         row.col(|ui| {
                             ui.monospace(format!("{:.2}", m.scaled_frequency_cm1));
@@ -1168,26 +1193,59 @@ fn draw_nmr(ui: &mut Ui, state: &mut WorkbenchState) {
         return;
     }
 
+    let tms_refs: Vec<(String, f64)> = state
+        .active_results
+        .as_ref()
+        .map(|r| r.nmr_tms_references.clone())
+        .unwrap_or_default();
+    let is_giao = state.active_results.as_ref().and_then(|r| r.nmr_is_giao);
+    let point_group = state.active_point_group();
+
     if !shieldings.iter().any(|s| {
         s.element_symbol
             .eq_ignore_ascii_case(&state.spectra_ui.nmr_element)
     }) && let Some(first) = shieldings.first()
     {
         state.spectra_ui.nmr_element = first.element_symbol.clone();
-        state.spectra_ui.nmr_ref_ppm = if first.element_symbol.eq_ignore_ascii_case("H") {
-            31.8
-        } else {
-            184.0
-        };
+        state.spectra_ui.nmr_ref_ppm = tms_refs
+            .iter()
+            .find(|(el, _)| el.eq_ignore_ascii_case(&first.element_symbol))
+            .map(|(_, v)| *v)
+            .unwrap_or_else(|| {
+                if first.element_symbol.eq_ignore_ascii_case("H") {
+                    31.8
+                } else {
+                    184.0
+                }
+            });
     }
 
+    let openqc_tms_for_active = tms_refs
+        .iter()
+        .find(|(el, _)| el.eq_ignore_ascii_case(&state.spectra_ui.nmr_element))
+        .map(|(_, v)| *v);
+
     ui.horizontal_wrapped(|ui| {
+        if let Some(pg) = point_group {
+            ui.strong(format!("PG: {pg}"));
+            ui.separator();
+        }
+        if let Some(g) = is_giao {
+            ui.label(if g {
+                "Method: GIAO"
+            } else {
+                "Method: CSGT/Common"
+            });
+            ui.separator();
+        }
         ui.label("Nucleus:");
         for (sym, lbl, default_ref) in [
             ("C", "13C", 184.0),
             ("H", "1H", 31.8),
             ("O", "17O", 287.0),
             ("N", "15N", 244.0),
+            ("F", "19F", 190.0),
+            ("P", "31P", 328.0),
         ] {
             if shieldings
                 .iter()
@@ -1197,7 +1255,10 @@ fn draw_nmr(ui: &mut Ui, state: &mut WorkbenchState) {
                     .clicked()
             {
                 state.spectra_ui.nmr_element = sym.into();
-                state.spectra_ui.nmr_ref_ppm = default_ref;
+                state.spectra_ui.nmr_ref_ppm = tms_refs
+                    .iter()
+                    .find(|(el, _)| el.eq_ignore_ascii_case(sym))
+                    .map_or(default_ref, |(_, v)| *v);
             }
         }
         ui.add(
@@ -1205,7 +1266,25 @@ fn draw_nmr(ui: &mut Ui, state: &mut WorkbenchState) {
                 .speed(0.5)
                 .prefix("Ref ppm: "),
         );
+        if let Some(tms_val) = openqc_tms_for_active
+            && ui
+                .button(format!("Use OpenQC TMS ({tms_val:.2} ppm)"))
+                .clicked()
+        {
+            state.spectra_ui.nmr_ref_ppm = tms_val;
+        }
         ui.add(egui::Slider::new(&mut state.spectra_ui.nmr_fwhm_ppm, 0.1..=6.0).text("FWHM ppm"));
+        ui.checkbox(&mut state.spectra_ui.show_nmr_sticks, "Sticks");
+        ui.selectable_value(
+            &mut state.spectra_ui.line_shape,
+            LineShape::Lorentzian,
+            "Lorentz",
+        );
+        ui.selectable_value(
+            &mut state.spectra_ui.line_shape,
+            LineShape::Gaussian,
+            "Gauss",
+        );
     });
 
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -1234,14 +1313,48 @@ fn draw_nmr(ui: &mut Ui, state: &mut WorkbenchState) {
         );
         state.spectra_ui.nmr_cache = Some((sig, nmr));
     }
-    let nmr = &state.spectra_ui.nmr_cache.as_ref().unwrap().1;
+    let nmr = state.spectra_ui.nmr_cache.as_ref().unwrap().1.clone();
+
+    ui.horizontal_wrapped(|ui| {
+        if ui.button("Export CSV...").clicked()
+            && let Some(path) = rfd::FileDialog::new()
+                .set_file_name("nmr_shieldings.csv")
+                .save_file()
+        {
+            let csv = export_nmr_csv(
+                &shieldings,
+                &state.spectra_ui.nmr_element,
+                state.spectra_ui.nmr_ref_ppm,
+                &tms_refs,
+            );
+            if std::fs::write(&path, csv).is_ok() {
+                state.status_message = format!("Exported NMR CSV to {}", path.display());
+            }
+        }
+        if ui.button("Export PNG...").clicked()
+            && let Some(path) = rfd::FileDialog::new()
+                .set_file_name("nmr_spectrum.png")
+                .save_file()
+        {
+            let png_bytes =
+                export_spectrum_png(&[&nmr], state.spectra_ui.show_nmr_sticks, 960, 540);
+            if std::fs::write(&path, png_bytes).is_ok() {
+                state.status_message = format!("Exported NMR PNG to {}", path.display());
+            }
+        }
+        if ui.button("Export SVG...").clicked() {
+            export_svg_dialog(&[&nmr], "NMR Spectrum", &mut state.status_message);
+        }
+    });
 
     ui.columns(2, |cols| {
         TableBuilder::new(&mut cols[0])
             .striped(true)
-            .column(Column::auto().at_least(48.0))
+            .max_scroll_height(260.0)
             .column(Column::auto().at_least(44.0))
-            .column(Column::auto().at_least(96.0))
+            .column(Column::auto().at_least(32.0))
+            .column(Column::auto().at_least(78.0))
+            .column(Column::auto().at_least(84.0))
             .column(Column::remainder())
             .header(18.0, |mut h| {
                 h.col(|ui| {
@@ -1251,20 +1364,46 @@ fn draw_nmr(ui: &mut Ui, state: &mut WorkbenchState) {
                     ui.strong("El");
                 });
                 h.col(|ui| {
+                    ui.strong("Shift (ppm)");
+                });
+                h.col(|ui| {
                     ui.strong("Isotropic (ppm)");
                 });
                 h.col(|ui| {
-                    ui.strong("Anisotropy (ppm)");
+                    ui.strong("Aniso (ppm)");
                 });
             })
             .body(|body| {
                 body.rows(18.0, shieldings.len(), |mut row| {
-                    let s = &shieldings[row.index()];
+                    let r_idx = row.index();
+                    let s = &shieldings[r_idx];
+                    let shift = if s
+                        .element_symbol
+                        .eq_ignore_ascii_case(&state.spectra_ui.nmr_element)
+                    {
+                        state.spectra_ui.nmr_ref_ppm - s.isotropic_ppm
+                    } else if let Some((_, r)) = tms_refs
+                        .iter()
+                        .find(|(el, _)| el.eq_ignore_ascii_case(&s.element_symbol))
+                    {
+                        *r - s.isotropic_ppm
+                    } else {
+                        -s.isotropic_ppm
+                    };
+                    let sel = state.spectra_ui.nmr_selected_atom_idx == Some(r_idx);
                     row.col(|ui| {
-                        ui.label(format!("#{}", s.atom_index_1based));
+                        if ui
+                            .selectable_label(sel, format!("#{}", s.atom_index_1based))
+                            .clicked()
+                        {
+                            state.spectra_ui.nmr_selected_atom_idx = Some(r_idx);
+                        }
                     });
                     row.col(|ui| {
                         ui.label(&s.element_symbol);
+                    });
+                    row.col(|ui| {
+                        ui.monospace(format!("{shift:.3}"));
                     });
                     row.col(|ui| {
                         ui.monospace(format!("{:.4}", s.isotropic_ppm));
@@ -1275,13 +1414,64 @@ fn draw_nmr(ui: &mut Ui, state: &mut WorkbenchState) {
                 });
             });
 
+        let sel_idx = state
+            .spectra_ui
+            .nmr_selected_atom_idx
+            .unwrap_or(0)
+            .min(shieldings.len() - 1);
+        let sel_s = &shieldings[sel_idx];
+        if sel_s.tensor_ppm.is_some()
+            || sel_s.eigenvalues_ppm.is_some()
+            || sel_s.diamagnetic_iso_ppm.is_some()
+        {
+            cols[0].add_space(6.0);
+            cols[0].strong(format!(
+                "Shielding Tensor for {}{} (ppm)",
+                sel_s.element_symbol, sel_s.atom_index_1based
+            ));
+            if let (Some(dia), Some(para)) =
+                (sel_s.diamagnetic_iso_ppm, sel_s.paramagnetic_iso_ppm)
+            {
+                cols[0].monospace(format!("  Dia iso = {dia:.3}  |  Para iso = {para:.3}"));
+            }
+            if let Some(eigs) = sel_s.eigenvalues_ppm {
+                cols[0].monospace(format!(
+                    "  Eigenvalues: [{:.3}, {:.3}, {:.3}]",
+                    eigs[0], eigs[1], eigs[2]
+                ));
+            }
+            if let Some(t) = sel_s.tensor_ppm {
+                cols[0].monospace(format!(
+                    "  [{:8.3}, {:8.3}, {:8.3}]\n  [{:8.3}, {:8.3}, {:8.3}]\n  [{:8.3}, {:8.3}, {:8.3}]",
+                    t[0], t[1], t[2], t[3], t[4], t[5], t[6], t[7], t[8]
+                ));
+            }
+        }
+
+        let show_sticks = state.spectra_ui.show_nmr_sticks;
         Plot::new("nmr_plot")
+            .legend(Legend::default())
             .x_axis_label("Chemical Shift (ppm)")
             .y_axis_label("Intensity")
             .label_formatter(plot_label_formatter("Shift", "ppm", "Intensity", ""))
             .show(&mut cols[1], |plot_ui| {
                 let pts: PlotPoints<'_> = nmr.curve.iter().copied().collect();
                 plot_ui.line(Line::new(&nmr.name, pts));
+                if show_sticks {
+                    for st in &nmr.sticks {
+                        let seg: PlotPoints<'_> =
+                            vec![[st.position, 0.0], [st.position, st.intensity]]
+                                .into_iter()
+                                .collect();
+                        plot_ui.line(Line::new(&st.label, seg));
+                    }
+                    let tip_pts: PlotPoints<'_> = nmr
+                        .sticks
+                        .iter()
+                        .map(|st| [st.position, st.intensity])
+                        .collect();
+                    plot_ui.points(Points::new("Peaks", tip_pts).radius(3.5));
+                }
             });
     });
 }

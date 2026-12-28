@@ -58,7 +58,7 @@ cargo build --release --locked --bin openqb
 
 ---
 
-## Features Implemented (v<!-- version -->0.1.10<!-- /version -->)
+## Features Implemented (v<!-- version -->0.1.11<!-- /version -->)
 
 - **OpenQC `results.json` (`schema_version = 1`) Primary Integration (`gaussian-output-parser::results_json`):** Loads OpenQC `<job>.results.json` directly as the primary structured result source (keeping `.log`/`.out` parsing strictly as fallback for other engines), with explicit schema version validation and clear diagnostics.
 - **Live `event.progress` Supervision & States (`job-manager`):** Handles OpenQC `event.progress`, `event.stage`, `event.counters`, and `event.job_finished` JSON-RPC notifications; renders determinate progress bars when `fraction` is reported, animated bars with live stage messages otherwise, `stage x of y`, `index/total`, elapsed wall time & ETA, explicit `Cancelling` / `Cancelled` transitions, and `Idle` only when no job is queued/running/cancelling.

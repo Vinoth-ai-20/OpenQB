@@ -39,7 +39,8 @@ use external_engine_adapter::{
 use gaussian_io::{Link0Directives, load_gjf_file, write_gjf};
 use gaussian_output_parser::{
     FchkData, GaussianLogData, OpenQcResultsData, OpenQcTelemetryData, parse_esp_file,
-    parse_fchk_file, parse_log_file, parse_results_json_file, parse_telemetry_json_file,
+    parse_fchk_file, parse_log_file, parse_molden_file, parse_results_json_file,
+    parse_telemetry_json_file,
 };
 use glam::{Quat, Vec3};
 use graph_3d_ui::{Graph3DUiState, draw_3d_results_graph};
@@ -527,8 +528,8 @@ impl WorkbenchState {
             .add_filter(
                 "Chemistry Files",
                 &[
-                    "gjf", "com", "log", "out", "gz", "chk", "fchk", "fch", "cub", "cube", "xyz",
-                    "pdb", "cif", "mol2", "ml2", "mol", "sdf", "oqb",
+                    "gjf", "com", "log", "out", "gz", "chk", "fchk", "fch", "cub", "cube",
+                    "molden", "json", "xyz", "pdb", "cif", "mol2", "ml2", "mol", "sdf", "oqb",
                 ],
             )
             .pick_file()
@@ -929,6 +930,61 @@ impl WorkbenchState {
         self.open_and_focus_window("os_win_openqb_log_viewer");
     }
 
+    #[must_use]
+    pub fn active_point_group(&self) -> Option<String> {
+        self.active_results
+            .as_ref()
+            .and_then(|r| r.point_group.clone())
+            .or_else(|| self.mo_ui.point_group.clone())
+            .or_else(|| self.active_log.as_ref().and_then(|l| l.point_group.clone()))
+    }
+
+    /// Loads a Molden (`.molden`) file into MO Editor, symmetry state, and native GTO basis evaluation.
+    pub fn load_molden_result(&mut self, molden_path: &Path, open_mo: bool) {
+        let file_name = molden_path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Molden")
+            .to_string();
+        match parse_molden_file(molden_path) {
+            Ok(md) => {
+                let mut mol = md.fchk_equiv.to_molecule(self.next_id());
+                if mol.title.trim().is_empty() {
+                    mol.title = file_name.clone();
+                }
+                self.mo_ui.point_group = md.point_group.clone();
+                self.mo_ui.load_from_fchk(&md.fchk_equiv);
+                if let Some(diag) = self.mo_ui.diagram.take() {
+                    self.mo_ui.diagram = Some(diag.with_irreps(&md.alpha_irreps, &md.beta_irreps));
+                }
+                if self.active_fchk.is_none() {
+                    self.active_fchk = Some(md.fchk_equiv);
+                }
+                if self.active_molecule().is_none()
+                    || self.active_group().is_some_and(|g| {
+                        g.name
+                            != molden_path
+                                .file_stem()
+                                .and_then(|s| s.to_str())
+                                .unwrap_or("")
+                    })
+                {
+                    let group = MoleculeGroup::new(self.next_id(), file_name.clone(), mol);
+                    self.push_group(group);
+                }
+                self.pending_sibling_repaint = true;
+                self.status_message = format!("Loaded Molden orbitals: {file_name}");
+                if open_mo {
+                    self.open_and_focus_window("os_win_openqb_mo_editor");
+                }
+            }
+            Err(e) => {
+                error!("Failed to load Molden file: {e}");
+                self.status_message = format!("Error loading .molden: {e}");
+            }
+        }
+    }
+
     /// Loads an `.fchk` checkpoint into MO Editor + active molecule state without overwriting the
     /// active `.log` text viewer, and optionally opens/focuses MO Editor.
     pub fn load_fchk_result(&mut self, fchk_path: &Path, open_mo: bool) {
@@ -1097,8 +1153,72 @@ impl WorkbenchState {
         self.animate_mode = false;
         self.active_log = Some(log_equiv.clone());
         self.active_results = Some(res.clone());
+        self.mo_ui.point_group = res.point_group.clone();
         if let Some(ref orb) = res.orbitals {
             self.mo_ui.load_from_results_orbitals(&res.job_summary, orb);
+        }
+        let parent_dir = results_path.parent().unwrap_or_else(|| Path::new("."));
+        let mut molden_candidates: Vec<PathBuf> = Vec::new();
+        if let Some(ref m_rel) = res.molden_file {
+            let p = Path::new(m_rel);
+            molden_candidates.push(if p.is_absolute() {
+                p.to_path_buf()
+            } else {
+                parent_dir.join(p)
+            });
+        }
+        molden_candidates.push(parent_dir.join(format!("{stem}.molden")));
+        if let Some(mp) = molden_candidates.into_iter().find(|p| p.is_file())
+            && let Ok(md) = parse_molden_file(&mp)
+        {
+            if self.mo_ui.point_group.is_none() {
+                self.mo_ui.point_group = md.point_group.clone();
+            }
+            if self.active_fchk.is_none() {
+                self.active_fchk = Some(md.fchk_equiv.clone());
+            }
+            if let Some(diag) = self.mo_ui.diagram.take() {
+                self.mo_ui.diagram = Some(diag.with_irreps(&md.alpha_irreps, &md.beta_irreps));
+            } else {
+                self.mo_ui.load_from_fchk(&md.fchk_equiv);
+                if let Some(diag) = self.mo_ui.diagram.take() {
+                    self.mo_ui.diagram = Some(diag.with_irreps(&md.alpha_irreps, &md.beta_irreps));
+                }
+            }
+        }
+        let mut cube_paths: Vec<PathBuf> = res
+            .cube_files
+            .iter()
+            .map(|c| {
+                let p = Path::new(c);
+                if p.is_absolute() {
+                    p.to_path_buf()
+                } else {
+                    parent_dir.join(p)
+                }
+            })
+            .collect();
+        if let Ok(entries) = std::fs::read_dir(parent_dir) {
+            for ent in entries.flatten() {
+                let p = ent.path();
+                let is_cube = p.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+                    e.eq_ignore_ascii_case("cub") || e.eq_ignore_ascii_case("cube")
+                });
+                let matches_stem = p
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with(stem));
+                if is_cube && matches_stem && !cube_paths.contains(&p) {
+                    cube_paths.push(p);
+                }
+            }
+        }
+        for cp in cube_paths {
+            if cp.is_file()
+                && let Ok(grid) = VolumetricGrid::from_file(&cp)
+            {
+                self.surface_ui.push_cube(grid);
+            }
         }
         self.spectra_ui.ir_cache = None;
         self.spectra_ui.uv_cache = None;
@@ -1294,6 +1414,7 @@ impl WorkbenchState {
                 }
             }
             "fchk" | "fch" => self.load_fchk_result(path, true),
+            "molden" => self.load_molden_result(path, true),
             "cub" | "cube" => match VolumetricGrid::from_file(path) {
                 Ok(grid) => {
                     let mol = grid.to_molecule(self.next_id());
@@ -2346,6 +2467,15 @@ impl WorkbenchFrameCtx<'_> {
                                 .size(11.0)
                                 .color(tokens.text_accent),
                         );
+                        if let Some(pg) = self.state.active_point_group() {
+                            ui.separator();
+                            ui.label(
+                                RichText::new(format!("PG: {pg}"))
+                                    .monospace()
+                                    .size(11.0)
+                                    .color(tokens.status_success),
+                            );
+                        }
                         ui.separator();
                         ui.label(
                             RichText::new(&self.state.status_message)
