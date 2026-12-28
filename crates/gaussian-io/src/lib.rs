@@ -4,10 +4,10 @@
 pub mod job_spec;
 
 pub use job_spec::{
-    DispersionModel, EspChargeMethod, ExcitedStateKind, GaussianJobSpec, GeneralOptions, GuessMode,
-    GuessOptions, IrcDirection, JobTypeSpec, MethodFamily, MethodSpec, NboMode, NboOptions,
-    OptTarget, PbcJobOptions, PopLevel, PopulationOptions, SolvationModel, SolvationOptions,
-    SpinTreatment,
+    DensityFittingMode, DispersionModel, EspChargeMethod, ExcitedStateKind, GaussianJobSpec,
+    GeneralOptions, GuessMode, GuessOptions, IrcDirection, JobTypeSpec, MethodFamily, MethodSpec,
+    NboMode, NboOptions, OptTarget, PbcJobOptions, PopLevel, PopulationOptions, SolvationModel,
+    SolvationOptions, SpinTreatment,
 };
 
 use std::collections::HashMap;

@@ -282,6 +282,9 @@ impl Default for WorkbenchState {
             EngineStatus::Available { .. }
         );
         let mut calc_setup_ui = CalcSetupUiState::default();
+        if openqc_detected {
+            calc_setup_ui.ensure_openqc_probes(&prefs.external_engines);
+        }
         if matches!(
             GaussianEngine.probe_installation(&prefs.external_engines),
             EngineStatus::Available { .. }

@@ -8,13 +8,15 @@ use crate::icons::{Icon, zed_icon_pill};
 use crate::zed_widgets::{zed_pill, zed_status_dot};
 use egui::{Color32, CornerRadius, Frame, Margin, RichText, Stroke, Ui};
 use external_engine_adapter::{
-    ComputationalEngine, EngineStatus, GaussianEngine, OPENQC_SMD_SOLVENTS, OpenQcDispersionStatus,
-    OpenQcEngine, OpenQcVersionStatus, OrcaEngine, probe_openqc_basis_info,
-    probe_openqc_basis_list, probe_openqc_dispersion, probe_openqc_version, validate_openqc_scrf,
+    CapabilityItem, CapabilityState, ComputationalEngine, EngineStatus, FunctionalValidation,
+    GaussianEngine, OpenQcCapabilities, OpenQcDispersionStatus, OpenQcEngine, OpenQcVersionStatus,
+    OrcaEngine, probe_openqc_basis_info, probe_openqc_basis_list, probe_openqc_capabilities,
+    probe_openqc_dispersion, probe_openqc_version, validate_openqc_scrf,
 };
 use gaussian_io::{
-    DispersionModel, EspChargeMethod, ExcitedStateKind, GaussianJobSpec, GuessMode, IrcDirection,
-    JobTypeSpec, MethodFamily, NboMode, OptTarget, PopLevel, SolvationModel, SpinTreatment,
+    DensityFittingMode, DispersionModel, EspChargeMethod, ExcitedStateKind, GaussianJobSpec,
+    GuessMode, IrcDirection, JobTypeSpec, MethodFamily, NboMode, OptTarget, PopLevel,
+    SolvationModel, SpinTreatment,
 };
 use preferences::CalculationScheme;
 
@@ -44,6 +46,7 @@ pub struct CalcSetupUiState {
     pub work_dir: String,
     pub new_scheme_name: String,
     pub openqc_probe_key: Option<(Option<String>, Option<String>)>,
+    pub openqc_caps: OpenQcCapabilities,
     pub openqc_basis_sets: Vec<String>,
     pub openqc_basis_summary_key: Option<String>,
     pub openqc_basis_summary: Option<String>,
@@ -68,6 +71,7 @@ impl Default for CalcSetupUiState {
             work_dir,
             new_scheme_name: "Custom DFT Opt+Freq".into(),
             openqc_probe_key: None,
+            openqc_caps: OpenQcCapabilities::fallback_static(),
             openqc_basis_sets: Vec::new(),
             openqc_basis_summary_key: None,
             openqc_basis_summary: None,
@@ -93,13 +97,26 @@ impl CalcSetupUiState {
             OpenQcEngine.probe_installation(cfg),
             EngineStatus::Available { .. }
         ) {
+            self.openqc_caps = OpenQcCapabilities::fallback_static();
             self.openqc_basis_sets.clear();
             self.openqc_dispersion = None;
             self.openqc_version = None;
             return;
         }
-        self.openqc_basis_sets = probe_openqc_basis_list(cfg).unwrap_or_default();
         self.openqc_dispersion = probe_openqc_dispersion(cfg).ok();
+        let mut caps = probe_openqc_capabilities(cfg, self.openqc_dispersion.as_ref());
+        let extra_bases = probe_openqc_basis_list(cfg).unwrap_or_default();
+        for b in &extra_bases {
+            if caps
+                .basis_sets
+                .iter()
+                .all(|existing| !existing.name.eq_ignore_ascii_case(b))
+            {
+                caps.basis_sets.push(CapabilityItem::supported(b.clone()));
+            }
+        }
+        self.openqc_basis_sets = caps.basis_sets.iter().map(|b| b.name.clone()).collect();
+        self.openqc_caps = caps;
         self.openqc_version = probe_openqc_version(cfg).ok();
     }
 
@@ -548,6 +565,23 @@ pub fn draw_calc_setup(ui: &mut Ui, state: &mut WorkbenchState) {
 
     ui.add_space(6.0);
 
+    if engine_idx == 2 && state.calc_setup_ui.openqc_caps.is_legacy_fallback {
+        Frame::new()
+            .fill(tokens.toolbar_bg)
+            .stroke(Stroke::new(1.0, tokens.status_warning))
+            .corner_radius(CornerRadius::same(6))
+            .inner_margin(Margin::symmetric(10, 6))
+            .show(ui, |ui| {
+                ui.label(
+                    RichText::new("older OpenQC: limited options (capabilities command unavailable; using static defaults)")
+                        .small()
+                        .strong()
+                        .color(tokens.status_warning),
+                );
+            });
+        ui.add_space(6.0);
+    }
+
     if engine_idx == 2
         && let Some(ref vstat) = state.calc_setup_ui.openqc_version
         && let Some(ref warn) = vstat.warning
@@ -830,9 +864,12 @@ pub fn draw_calc_setup(ui: &mut Ui, state: &mut WorkbenchState) {
 
 fn draw_job_type_tab(ui: &mut Ui, state: &mut WorkbenchState) {
     let tokens = state.theme_tokens.clone();
+    let is_openqc = state.calc_setup_ui.engine_idx == 2;
+    let caps = state.calc_setup_ui.openqc_caps.clone();
     let is_dft = matches!(state.calc_setup_ui.spec.method.family, MethodFamily::Dft);
+    let nmr_blocked = is_openqc && (!caps.nmr_supported || (is_dft && !caps.nmr_dft_supported));
     let jt = &mut state.calc_setup_ui.spec.job_type;
-    if is_dft && matches!(jt, JobTypeSpec::Nmr { .. }) {
+    if nmr_blocked && matches!(jt, JobTypeSpec::Nmr { .. }) {
         *jt = JobTypeSpec::Energy;
     }
     let cur_kind = match jt {
@@ -875,14 +912,22 @@ fn draw_job_type_tab(ui: &mut Ui, state: &mut WorkbenchState) {
                 .selected_text(labels[cur_kind])
                 .show_ui(ui, |ui| {
                     for (i, lbl) in labels.iter().enumerate() {
-                        if i == 7 && is_dft {
+                        if i == 7 && nmr_blocked {
+                            let tip = caps.nmr_reason.clone().unwrap_or_else(|| {
+                                if is_dft && !caps.nmr_dft_supported {
+                                    "NMR is supported for HF only in this OpenQC build; select HF instead."
+                                        .into()
+                                } else {
+                                    "NMR is not listed in OpenQC capabilities.".into()
+                                }
+                            });
                             ui.add_enabled_ui(false, |ui| {
-                                ui.selectable_value(&mut next_kind, i, "NMR (HF only)");
+                                ui.selectable_value(&mut next_kind, i, "NMR (unavailable)");
                             })
                             .response
-                            .on_disabled_hover_text(
-                                "NMR is disabled for DFT in this release; select Hartree-Fock instead",
-                            );
+                            .on_disabled_hover_text(tip);
+                        } else if i == 7 && is_openqc && caps.nmr_giao_state == CapabilityState::Experimental {
+                            ui.selectable_value(&mut next_kind, i, "NMR [EXP]");
                         } else {
                             ui.selectable_value(&mut next_kind, i, *lbl);
                         }
@@ -1017,7 +1062,26 @@ fn draw_job_type_tab(ui: &mut Ui, state: &mut WorkbenchState) {
             ui.checkbox(reopt, "Reoptimize Unstable Wavefunction (Stable=Opt)");
         }
         JobTypeSpec::Nmr { csgt } => {
-            ui.checkbox(csgt, "Use CSGT instead of GIAO");
+            if is_openqc {
+                let mut use_giao = !*csgt;
+                let giao_resp = ui.add_enabled(
+                    caps.nmr_giao_supported,
+                    egui::Checkbox::new(&mut use_giao, "Use GIAO (London Orbitals)"),
+                );
+                if giao_resp.changed() {
+                    *csgt = !use_giao;
+                }
+                giao_resp.on_disabled_hover_text(
+                    caps.nmr_reason
+                        .as_deref()
+                        .unwrap_or("GIAO NMR option not listed by OpenQC capabilities"),
+                );
+                if caps.nmr_giao_state == CapabilityState::Experimental {
+                    ui.colored_label(Color32::from_rgb(235, 179, 71), "EXPERIMENTAL");
+                }
+            } else {
+                ui.checkbox(csgt, "Use CSGT instead of GIAO");
+            }
         }
         _ => {}
     }
@@ -1025,7 +1089,13 @@ fn draw_job_type_tab(ui: &mut Ui, state: &mut WorkbenchState) {
 
 fn draw_method_tab(ui: &mut Ui, state: &mut WorkbenchState) {
     let tokens = state.theme_tokens.clone();
+    let is_openqc = state.calc_setup_ui.engine_idx == 2;
+    let caps = state.calc_setup_ui.openqc_caps.clone();
+    let active_mol_snapshot = state.active_molecule().cloned();
+    let basis_summary_text = state.calc_setup_ui.openqc_basis_summary.clone();
     let mut charge_mult_err: Option<String> = None;
+    let mut next_status: Option<String> = None;
+
     egui::Grid::new("calc_method_grid")
         .num_columns(2)
         .spacing([14.0, 8.0])
@@ -1039,11 +1109,50 @@ fn draw_method_tab(ui: &mut Ui, state: &mut WorkbenchState) {
                 if zed_pill(ui, &tokens, is_gs, "Ground State", None).clicked() {
                     m.excited_state = ExcitedStateKind::GroundState;
                 }
-                if zed_pill(ui, &tokens, is_td, "TD-DFT", None).clicked() {
-                    m.excited_state = ExcitedStateKind::TdDft { nstates: 10 };
-                }
-                if zed_pill(ui, &tokens, is_cis, "CIS", None).clicked() {
-                    m.excited_state = ExcitedStateKind::Cis { nstates: 6 };
+                if is_openqc {
+                    for (is_act, target_state, name, cap_key) in [
+                        (
+                            is_td,
+                            ExcitedStateKind::TdDft { nstates: 10 },
+                            "TD-DFT",
+                            "TD-DFT",
+                        ),
+                        (is_cis, ExcitedStateKind::Cis { nstates: 6 }, "CIS", "CIS"),
+                    ] {
+                        let cap = caps
+                            .features
+                            .iter()
+                            .chain(caps.methods.iter())
+                            .find(|f| f.name.eq_ignore_ascii_case(cap_key));
+                        let enabled = cap.is_none_or(CapabilityItem::is_enabled);
+                        let exp = cap.is_some_and(CapabilityItem::is_experimental);
+                        let label = if exp {
+                            format!("{name} [EXP]")
+                        } else {
+                            name.to_string()
+                        };
+                        if enabled {
+                            if zed_pill(ui, &tokens, is_act, &label, None).clicked() {
+                                m.excited_state = target_state;
+                            }
+                        } else {
+                            let tip = cap
+                                .and_then(|c| c.reason.as_deref())
+                                .unwrap_or("Not listed by OpenQC capabilities");
+                            ui.add_enabled_ui(false, |ui| {
+                                let _ = zed_pill(ui, &tokens, false, &label, None);
+                            })
+                            .response
+                            .on_disabled_hover_text(tip);
+                        }
+                    }
+                } else {
+                    if zed_pill(ui, &tokens, is_td, "TD-DFT", None).clicked() {
+                        m.excited_state = ExcitedStateKind::TdDft { nstates: 10 };
+                    }
+                    if zed_pill(ui, &tokens, is_cis, "CIS", None).clicked() {
+                        m.excited_state = ExcitedStateKind::Cis { nstates: 6 };
+                    }
                 }
                 if let ExcitedStateKind::TdDft { nstates } | ExcitedStateKind::Cis { nstates } =
                     &mut m.excited_state
@@ -1059,28 +1168,146 @@ fn draw_method_tab(ui: &mut Ui, state: &mut WorkbenchState) {
 
             ui.label("Family:");
             ui.horizontal_wrapped(|ui| {
-                for (fam, lbl) in [
-                    (MethodFamily::Mechanics, "Mechanics"),
-                    (MethodFamily::SemiEmpirical, "Semi-Emp"),
-                    (MethodFamily::Hf, "HF"),
-                    (MethodFamily::Dft, "DFT"),
-                    (MethodFamily::Mp2, "MP2"),
-                    (MethodFamily::CcsdT, "CCSD(T)"),
+                for (fam, lbl, cap_key) in [
+                    (MethodFamily::Mechanics, "Mechanics", "Mechanics"),
+                    (MethodFamily::SemiEmpirical, "Semi-Emp", "SemiEmpirical"),
+                    (MethodFamily::Hf, "HF", "HF"),
+                    (MethodFamily::Dft, "DFT", "DFT"),
+                    (MethodFamily::Mp2, "MP2", "MP2"),
+                    (MethodFamily::CcsdT, "CCSD(T)", "CCSD(T)"),
                 ] {
-                    if zed_pill(ui, &tokens, m.family == fam, lbl, None).clicked() {
+                    if is_openqc
+                        && matches!(fam, MethodFamily::Mechanics | MethodFamily::SemiEmpirical)
+                    {
+                        let cap = caps
+                            .methods
+                            .iter()
+                            .find(|item| item.name.eq_ignore_ascii_case(cap_key));
+                        if let Some(c) = cap {
+                            if c.is_enabled() {
+                                if zed_pill(ui, &tokens, m.family == fam, lbl, None).clicked() {
+                                    m.family = fam;
+                                }
+                            } else {
+                                ui.add_enabled_ui(false, |ui| {
+                                    let _ = zed_pill(ui, &tokens, false, lbl, None);
+                                })
+                                .response
+                                .on_disabled_hover_text(
+                                    c.reason
+                                        .as_deref()
+                                        .unwrap_or("Not supported by OpenQC capabilities"),
+                                );
+                            }
+                        } else {
+                            ui.add_enabled_ui(false, |ui| {
+                                let _ = zed_pill(ui, &tokens, false, lbl, None);
+                            })
+                            .response
+                            .on_disabled_hover_text(format!(
+                                "{lbl} is not listed by OpenQC capabilities"
+                            ));
+                        }
+                    } else if is_openqc {
+                        let cap = caps
+                            .methods
+                            .iter()
+                            .find(|item| item.name.eq_ignore_ascii_case(cap_key));
+                        let enabled = cap.is_none_or(CapabilityItem::is_enabled);
+                        let exp = cap.is_some_and(CapabilityItem::is_experimental);
+                        let text = if exp {
+                            format!("{lbl} [EXP]")
+                        } else {
+                            lbl.to_string()
+                        };
+                        if enabled {
+                            if zed_pill(ui, &tokens, m.family == fam, &text, None).clicked() {
+                                m.family = fam;
+                            }
+                        } else {
+                            ui.add_enabled_ui(false, |ui| {
+                                let _ = zed_pill(ui, &tokens, false, &text, None);
+                            })
+                            .response
+                            .on_disabled_hover_text(
+                                cap.and_then(|c| c.reason.as_deref())
+                                    .unwrap_or("Unsupported method in OpenQC"),
+                            );
+                        }
+                    } else if zed_pill(ui, &tokens, m.family == fam, lbl, None).clicked() {
                         m.family = fam;
                     }
                 }
             });
             ui.end_row();
 
-            ui.label("Functional:");
+            ui.label("Functional / LibXC:");
             ui.horizontal_wrapped(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut m.functional).desired_width(110.0));
-                for preset in ["B3LYP", "wB97XD", "M062X", "PBEPBE", "APFD"] {
-                    if zed_pill(ui, &tokens, m.functional == preset, preset, None).clicked() {
-                        m.functional = preset.into();
-                        m.family = MethodFamily::Dft;
+                ui.add(
+                    egui::TextEdit::singleline(&mut m.functional)
+                        .desired_width(130.0)
+                        .hint_text("B3LYP or libxc:..."),
+                );
+                if is_openqc {
+                    for f in &caps.functionals {
+                        let text = if f.is_experimental() {
+                            format!("{} [EXP]", f.name)
+                        } else {
+                            f.name.clone()
+                        };
+                        if f.is_enabled() {
+                            if zed_pill(
+                                ui,
+                                &tokens,
+                                m.functional.eq_ignore_ascii_case(&f.name),
+                                &text,
+                                None,
+                            )
+                            .clicked()
+                            {
+                                m.functional = f.name.clone();
+                                m.family = MethodFamily::Dft;
+                            }
+                        } else {
+                            ui.add_enabled_ui(false, |ui| {
+                                let _ = zed_pill(ui, &tokens, false, &text, None);
+                            })
+                            .response
+                            .on_disabled_hover_text(
+                                f.reason
+                                    .as_deref()
+                                    .unwrap_or("Functional unsupported by OpenQC"),
+                            );
+                        }
+                    }
+                    if matches!(m.family, MethodFamily::Dft) {
+                        match caps.validate_functional(&m.functional) {
+                            FunctionalValidation::BuiltIn {
+                                experimental: false,
+                            } => {
+                                ui.colored_label(tokens.status_success, "OK (built-in)");
+                            }
+                            FunctionalValidation::BuiltIn { experimental: true } => {
+                                ui.colored_label(Color32::from_rgb(235, 179, 71), "EXPERIMENTAL");
+                            }
+                            FunctionalValidation::LibxcValid { canonical } => {
+                                ui.colored_label(
+                                    tokens.status_success,
+                                    format!("libxc OK ({canonical})"),
+                                );
+                            }
+                            FunctionalValidation::Unsupported { reason } => {
+                                ui.colored_label(tokens.status_error, "Unsupported")
+                                    .on_hover_text(reason);
+                            }
+                        }
+                    }
+                } else {
+                    for preset in ["B3LYP", "wB97XD", "M062X", "PBEPBE", "APFD"] {
+                        if zed_pill(ui, &tokens, m.functional == preset, preset, None).clicked() {
+                            m.functional = preset.into();
+                            m.family = MethodFamily::Dft;
+                        }
                     }
                 }
             });
@@ -1088,27 +1315,72 @@ fn draw_method_tab(ui: &mut Ui, state: &mut WorkbenchState) {
 
             ui.label("Basis Set:");
             ui.horizontal_wrapped(|ui| {
-                let is_openqc = state.calc_setup_ui.engine_idx == 2;
-                let probe_basis = state.calc_setup_ui.openqc_basis_sets.clone();
-                if is_openqc && !probe_basis.is_empty() {
+                if is_openqc && !caps.basis_sets.is_empty() {
                     let current = m.basis_set.clone();
                     let resp = egui::ComboBox::from_id_salt("openqc_basis_combo")
                         .selected_text(&current)
                         .show_ui(ui, |ui| {
-                            for b in &probe_basis {
-                                if ui.selectable_value(&mut m.basis_set, b.clone(), b).clicked() {
-                                    state.status_message = format!("Selected basis set {b}");
+                            for b in &caps.basis_sets {
+                                let elem_err = active_mol_snapshot.as_ref().and_then(|mol| {
+                                    caps.check_basis_for_molecule(&b.name, mol).err()
+                                });
+                                if !b.is_enabled() || elem_err.is_some() {
+                                    let reason = elem_err
+                                        .or_else(|| b.reason.clone())
+                                        .unwrap_or_else(|| "Unsupported basis set".into());
+                                    ui.add_enabled_ui(false, |ui| {
+                                        let _ = ui.selectable_label(false, &b.name);
+                                    })
+                                    .response
+                                    .on_disabled_hover_text(reason);
+                                } else {
+                                    let lbl = if b.is_experimental() {
+                                        format!("{} [EXP]", b.name)
+                                    } else {
+                                        b.name.clone()
+                                    };
+                                    if ui
+                                        .selectable_value(&mut m.basis_set, b.name.clone(), lbl)
+                                        .clicked()
+                                    {
+                                        next_status =
+                                            Some(format!("Selected basis set {}", b.name));
+                                    }
                                 }
                             }
                         });
-                    if let Some(ref info_txt) = state.calc_setup_ui.openqc_basis_summary {
+                    if let Some(ref info_txt) = basis_summary_text {
                         resp.response.on_hover_text(info_txt);
+                    }
+                    if let Some(ref mol) = active_mol_snapshot
+                        && let Err(err) = caps.check_basis_for_molecule(&m.basis_set, mol)
+                    {
+                        ui.colored_label(tokens.status_error, err);
                     }
                 } else {
                     ui.add(egui::TextEdit::singleline(&mut m.basis_set).desired_width(110.0));
                 }
-                for basis in ["STO-3G", "6-31G(d)", "6-311+G(d,p)", "def2-SVP", "def2-TZVP"] {
-                    if zed_pill(
+                for basis in [
+                    "STO-3G",
+                    "6-31G(d)",
+                    "6-311+G(d,p)",
+                    "def2-SVP",
+                    "def2-TZVP",
+                ] {
+                    let elem_err = is_openqc
+                        .then(|| {
+                            active_mol_snapshot
+                                .as_ref()
+                                .and_then(|mol| caps.check_basis_for_molecule(basis, mol).err())
+                        })
+                        .flatten();
+                    if let Some(err) = elem_err {
+                        ui.add_enabled_ui(false, |ui| {
+                            let _ = zed_pill(ui, &tokens, false, basis, None);
+                        })
+                        .response
+                        .on_disabled_hover_text(err);
+                    } else if zed_pill(
                         ui,
                         &tokens,
                         m.basis_set.eq_ignore_ascii_case(basis),
@@ -1125,47 +1397,50 @@ fn draw_method_tab(ui: &mut Ui, state: &mut WorkbenchState) {
 
             ui.label("Dispersion:");
             ui.horizontal_wrapped(|ui| {
-                let is_openqc = state.calc_setup_ui.engine_idx == 2;
                 if is_openqc {
-                    let d3_ok = state
-                        .calc_setup_ui
-                        .openqc_dispersion
-                        .as_ref()
-                        .is_some_and(|d| d.found);
-                    let d3_tip = state
-                        .calc_setup_ui
-                        .openqc_dispersion
-                        .as_ref()
-                        .map_or_else(
-                            || {
-                                "Run OpenQC detection or set OPENQC_DFTD3_LIB in Settings -> External Engines."
-                                    .to_string()
-                            },
-                            |d| d.tooltip.clone(),
-                        );
-                    if !d3_ok && m.dispersion != DispersionModel::None {
+                    if zed_pill(
+                        ui,
+                        &tokens,
+                        m.dispersion == DispersionModel::None,
+                        "None",
+                        None,
+                    )
+                    .clicked()
+                    {
                         m.dispersion = DispersionModel::None;
                     }
-                    let mut use_d3 = m.dispersion != DispersionModel::None;
-                    let chk_resp = ui
-                        .add_enabled(d3_ok, egui::Checkbox::new(&mut use_d3, "Empirical Dispersion (s-dftd3)"))
-                        .on_hover_text(&d3_tip)
-                        .on_disabled_hover_text(&d3_tip);
-                    if chk_resp.changed() {
-                        m.dispersion = if use_d3 {
-                            DispersionModel::Gd3Bj
-                        } else {
-                            DispersionModel::None
+                    for item in &caps.dispersion_models {
+                        let mapped = match item.name.to_ascii_uppercase().as_str() {
+                            "D3(BJ)" | "D3BJ" | "GD3BJ" => Some(DispersionModel::Gd3Bj),
+                            "D3(0)" | "D3" | "GD3" => Some(DispersionModel::Gd3),
+                            "D4" | "GD4" => Some(DispersionModel::Gd4),
+                            _ => None,
                         };
-                    }
-                    if d3_ok && use_d3 {
-                        for (d, lbl) in [
-                            (DispersionModel::Gd3Bj, "D3(BJ)"),
-                            (DispersionModel::Gd3, "D3(0)"),
-                        ] {
-                            if zed_pill(ui, &tokens, m.dispersion == d, lbl, None).clicked() {
-                                m.dispersion = d;
+                        let Some(model) = mapped else {
+                            continue;
+                        };
+                        let lbl = if item.is_experimental() {
+                            format!("{} [EXP]", item.name)
+                        } else {
+                            item.name.clone()
+                        };
+                        if item.is_enabled() {
+                            if zed_pill(ui, &tokens, m.dispersion == model, &lbl, None).clicked() {
+                                m.dispersion = model;
                             }
+                        } else {
+                            if m.dispersion == model {
+                                m.dispersion = DispersionModel::None;
+                            }
+                            ui.add_enabled_ui(false, |ui| {
+                                let _ = zed_pill(ui, &tokens, false, &lbl, None);
+                            })
+                            .response
+                            .on_disabled_hover_text(
+                                item.reason
+                                    .as_deref()
+                                    .unwrap_or("Dispersion model unavailable in OpenQC"),
+                            );
                         }
                     }
                 } else {
@@ -1173,6 +1448,7 @@ fn draw_method_tab(ui: &mut Ui, state: &mut WorkbenchState) {
                         (DispersionModel::None, "None"),
                         (DispersionModel::Gd3, "GD3"),
                         (DispersionModel::Gd3Bj, "GD3BJ"),
+                        (DispersionModel::Gd4, "GD4"),
                     ] {
                         if zed_pill(ui, &tokens, m.dispersion == d, lbl, None).clicked() {
                             m.dispersion = d;
@@ -1193,6 +1469,66 @@ fn draw_method_tab(ui: &mut Ui, state: &mut WorkbenchState) {
                 }
             });
             ui.end_row();
+
+            if !is_openqc || !caps.density_fitting_modes.is_empty() {
+                ui.label("Density Fitting:");
+                ui.horizontal_wrapped(|ui| {
+                    if zed_pill(
+                        ui,
+                        &tokens,
+                        m.density_fitting == DensityFittingMode::None,
+                        "Off",
+                        None,
+                    )
+                    .clicked()
+                    {
+                        m.density_fitting = DensityFittingMode::None;
+                    }
+                    if is_openqc {
+                        for item in &caps.density_fitting_modes {
+                            let mode = match item.name.to_ascii_lowercase().as_str() {
+                                "ri-jk" => DensityFittingMode::RiJk,
+                                "ri-j" => DensityFittingMode::RiJ,
+                                _ => DensityFittingMode::Auto,
+                            };
+                            if item.is_enabled() {
+                                if zed_pill(
+                                    ui,
+                                    &tokens,
+                                    m.density_fitting == mode,
+                                    &item.name,
+                                    None,
+                                )
+                                .clicked()
+                                {
+                                    m.density_fitting = mode;
+                                }
+                            } else {
+                                ui.add_enabled_ui(false, |ui| {
+                                    let _ = zed_pill(ui, &tokens, false, &item.name, None);
+                                })
+                                .response
+                                .on_disabled_hover_text(
+                                    item.reason
+                                        .as_deref()
+                                        .unwrap_or("Density fitting mode unavailable"),
+                                );
+                            }
+                        }
+                    } else {
+                        for (df, lbl) in [
+                            (DensityFittingMode::Auto, "DensityFit"),
+                            (DensityFittingMode::RiJ, "RI-J"),
+                            (DensityFittingMode::RiJk, "RI-JK"),
+                        ] {
+                            if zed_pill(ui, &tokens, m.density_fitting == df, lbl, None).clicked() {
+                                m.density_fitting = df;
+                            }
+                        }
+                    }
+                });
+                ui.end_row();
+            }
 
             charge_mult_err = if let Some(mol) = state.active_molecule_mut() {
                 ui.label("System:");
@@ -1215,6 +1551,9 @@ fn draw_method_tab(ui: &mut Ui, state: &mut WorkbenchState) {
                 None
             };
         });
+    if let Some(msg) = next_status {
+        state.status_message = msg;
+    }
     if let Some(err) = charge_mult_err {
         ui.label(RichText::new(err).small().color(Color32::LIGHT_RED));
     }
@@ -1292,6 +1631,11 @@ fn draw_link0_title_tab(ui: &mut Ui, state: &mut WorkbenchState) {
 
 fn draw_general_guess_tab(ui: &mut Ui, state: &mut WorkbenchState) {
     let tokens = state.theme_tokens.clone();
+    let is_openqc = state.calc_setup_ui.engine_idx == 2;
+    let symm_ok = !is_openqc || state.calc_setup_ui.openqc_caps.symmetry_supported;
+    let symm_exp = is_openqc
+        && state.calc_setup_ui.openqc_caps.symmetry_state == CapabilityState::Experimental;
+    let symm_modes = state.calc_setup_ui.openqc_caps.symmetry_modes.join(", ");
     let spec = &mut state.calc_setup_ui.spec;
     egui::Grid::new("calc_general_grid")
         .num_columns(2)
@@ -1300,7 +1644,15 @@ fn draw_general_guess_tab(ui: &mut Ui, state: &mut WorkbenchState) {
             ui.label("General:");
             ui.horizontal_wrapped(|ui| {
                 ui.checkbox(&mut spec.general.write_connectivity, "Geom=Connectivity");
-                ui.checkbox(&mut spec.general.no_symm, "NoSymm");
+                ui.add_enabled(
+                    symm_ok,
+                    egui::Checkbox::new(&mut spec.general.no_symm, "NoSymm (Disable Symmetry)"),
+                )
+                .on_hover_text(format!("Symmetry modes: {symm_modes}"))
+                .on_disabled_hover_text("Symmetry control not supported in this OpenQC build");
+                if symm_exp {
+                    ui.colored_label(Color32::from_rgb(235, 179, 71), "EXP");
+                }
                 ui.label("IOp:");
                 ui.add(egui::TextEdit::singleline(&mut spec.general.iop).desired_width(120.0));
             });
@@ -1405,6 +1757,7 @@ fn draw_nbo_pop_tab(ui: &mut Ui, state: &mut WorkbenchState) {
 fn draw_pbc_solvation_tab(ui: &mut Ui, state: &mut WorkbenchState) {
     let tokens = state.theme_tokens.clone();
     let is_openqc = state.calc_setup_ui.engine_idx == 2;
+    let caps = state.calc_setup_ui.openqc_caps.clone();
     let spec = &mut state.calc_setup_ui.spec;
     egui::Grid::new("calc_pbc_solv_grid")
         .num_columns(2)
@@ -1412,21 +1765,40 @@ fn draw_pbc_solvation_tab(ui: &mut Ui, state: &mut WorkbenchState) {
         .show(ui, |ui| {
             ui.label("Solvation:");
             ui.horizontal_wrapped(|ui| {
-                for (mdl, lbl) in [
-                    (SolvationModel::None, "Vacuum (None)"),
-                    (SolvationModel::Iefpcm, "IEFPCM"),
-                    (SolvationModel::Cpcm, "CPCM"),
-                    (SolvationModel::Smd, "SMD"),
-                    (SolvationModel::Onsager, "Onsager"),
+                for (mdl, lbl, cap_key) in [
+                    (SolvationModel::None, "Vacuum (None)", ""),
+                    (SolvationModel::Iefpcm, "IEFPCM", "IEFPCM"),
+                    (SolvationModel::Cpcm, "CPCM", "CPCM"),
+                    (SolvationModel::Smd, "SMD", "SMD"),
+                    (SolvationModel::Onsager, "Onsager", "Onsager"),
                 ] {
-                    if is_openqc && mdl == SolvationModel::Onsager {
-                        ui.add_enabled_ui(false, |ui| {
-                            let _ = zed_pill(ui, &tokens, false, lbl, None);
-                        })
-                        .response
-                        .on_disabled_hover_text(
-                            "OpenQC supports IEFPCM, CPCM, COSMO, and SMD only",
-                        );
+                    if is_openqc && mdl != SolvationModel::None {
+                        let cap = caps
+                            .solvation_models
+                            .iter()
+                            .find(|c| c.name.eq_ignore_ascii_case(cap_key));
+                        let enabled = cap.is_some_and(CapabilityItem::is_enabled);
+                        let text = if cap.is_some_and(CapabilityItem::is_experimental) {
+                            format!("{lbl} [EXP]")
+                        } else {
+                            lbl.to_string()
+                        };
+                        if enabled {
+                            if zed_pill(ui, &tokens, spec.solvation.model == mdl, &text, None)
+                                .clicked()
+                            {
+                                spec.solvation.model = mdl;
+                            }
+                        } else {
+                            let tip = cap
+                                .and_then(|c| c.reason.as_deref())
+                                .unwrap_or("Solvation model not listed by OpenQC capabilities");
+                            ui.add_enabled_ui(false, |ui| {
+                                let _ = zed_pill(ui, &tokens, false, &text, None);
+                            })
+                            .response
+                            .on_disabled_hover_text(tip);
+                        }
                     } else if zed_pill(ui, &tokens, spec.solvation.model == mdl, lbl, None)
                         .clicked()
                     {
@@ -1439,22 +1811,56 @@ fn draw_pbc_solvation_tab(ui: &mut Ui, state: &mut WorkbenchState) {
             if spec.solvation.model != SolvationModel::None {
                 ui.label("Solvent:");
                 ui.horizontal_wrapped(|ui| {
-                    if is_openqc && spec.solvation.model == SolvationModel::Smd {
-                        egui::ComboBox::from_id_salt("openqc_smd_solvent_combo")
-                            .selected_text(if spec.solvation.solvent.is_empty() {
-                                "water"
-                            } else {
-                                spec.solvation.solvent.as_str()
-                            })
-                            .show_ui(ui, |ui| {
-                                for &s in OPENQC_SMD_SOLVENTS {
-                                    ui.selectable_value(
-                                        &mut spec.solvation.solvent,
-                                        s.to_string(),
-                                        s,
-                                    );
+                    if is_openqc {
+                        let cap_solvents: Vec<&CapabilityItem> = caps.solvents.iter().collect();
+                        if !cap_solvents.is_empty() && spec.solvation.model == SolvationModel::Smd {
+                            egui::ComboBox::from_id_salt("openqc_smd_solvent_combo")
+                                .selected_text(if spec.solvation.solvent.is_empty() {
+                                    "water"
+                                } else {
+                                    spec.solvation.solvent.as_str()
+                                })
+                                .show_ui(ui, |ui| {
+                                    for item in &cap_solvents {
+                                        if item.is_enabled() {
+                                            ui.selectable_value(
+                                                &mut spec.solvation.solvent,
+                                                item.name.clone(),
+                                                &item.name,
+                                            );
+                                        } else {
+                                            ui.add_enabled_ui(false, |ui| {
+                                                let _ = ui.selectable_label(false, &item.name);
+                                            })
+                                            .response
+                                            .on_disabled_hover_text(
+                                                item.reason
+                                                    .as_deref()
+                                                    .unwrap_or("Solvent unsupported"),
+                                            );
+                                        }
+                                    }
+                                });
+                        } else {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut spec.solvation.solvent)
+                                    .desired_width(110.0),
+                            );
+                            for item in caps.solvents.iter().take(7) {
+                                if item.is_enabled()
+                                    && zed_pill(
+                                        ui,
+                                        &tokens,
+                                        spec.solvation.solvent.eq_ignore_ascii_case(&item.name),
+                                        &item.name,
+                                        None,
+                                    )
+                                    .clicked()
+                                {
+                                    spec.solvation.solvent = item.name.clone();
                                 }
-                            });
+                            }
+                        }
                     } else {
                         ui.add(
                             egui::TextEdit::singleline(&mut spec.solvation.solvent)

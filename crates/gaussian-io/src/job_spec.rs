@@ -102,6 +102,16 @@ pub enum DispersionModel {
     None,
     Gd3,
     Gd3Bj,
+    Gd4,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum DensityFittingMode {
+    #[default]
+    None,
+    Auto,
+    RiJ,
+    RiJk,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -120,6 +130,8 @@ pub struct MethodSpec {
     /// Functional or semi-empirical/mechanics name (e.g. `"B3LYP"`, `"wB97XD"`, `"PM6"`, `"UFF"`).
     pub functional: String,
     pub dispersion: DispersionModel,
+    #[serde(default)]
+    pub density_fitting: DensityFittingMode,
     pub spin: SpinTreatment,
     pub basis_set: String,
 }
@@ -131,6 +143,7 @@ impl Default for MethodSpec {
             family: MethodFamily::Dft,
             functional: "B3LYP".into(),
             dispersion: DispersionModel::None,
+            density_fitting: DensityFittingMode::None,
             spin: SpinTreatment::Default,
             basis_set: "6-31G(d)".into(),
         }
@@ -332,6 +345,14 @@ impl GaussianJobSpec {
             DispersionModel::None => {}
             DispersionModel::Gd3 => kw.push("EmpiricalDispersion=GD3".into()),
             DispersionModel::Gd3Bj => kw.push("EmpiricalDispersion=GD3BJ".into()),
+            DispersionModel::Gd4 => kw.push("EmpiricalDispersion=GD4".into()),
+        }
+
+        match self.method.density_fitting {
+            DensityFittingMode::None => {}
+            DensityFittingMode::Auto => kw.push("DensityFit".into()),
+            DensityFittingMode::RiJ => kw.push("RI-J".into()),
+            DensityFittingMode::RiJk => kw.push("RI-JK".into()),
         }
 
         match &self.job_type {
@@ -759,6 +780,20 @@ impl GaussianJobSpec {
             spec.solvation.model = SolvationModel::Cpcm;
         } else if lower.contains("iefpcm") || lower.contains("scrf") {
             spec.solvation.model = SolvationModel::Iefpcm;
+        }
+        if lower.contains("gd3bj") {
+            spec.method.dispersion = DispersionModel::Gd3Bj;
+        } else if lower.contains("gd4") || lower.contains("d4 ") {
+            spec.method.dispersion = DispersionModel::Gd4;
+        } else if lower.contains("gd3") {
+            spec.method.dispersion = DispersionModel::Gd3;
+        }
+        if lower.contains("ri-jk") {
+            spec.method.density_fitting = DensityFittingMode::RiJk;
+        } else if lower.contains("ri-j") {
+            spec.method.density_fitting = DensityFittingMode::RiJ;
+        } else if lower.contains("densityfit") {
+            spec.method.density_fitting = DensityFittingMode::Auto;
         }
         spec.general.write_connectivity = !lower.contains("noconnectivity");
         spec.general.no_symm = lower.contains("nosymm");

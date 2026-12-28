@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.10] - 2026-12-28
+
+### Added
+
+- Add capability-driven OpenQC Job Setup UI, element basis filtering, and Settings library status (Part B)
+
 ## [0.1.9] - 2026-12-28
 
 ### Added

@@ -561,12 +561,13 @@ fn draw_external_engines(ui: &mut Ui, state: &mut WorkbenchState, tokens: &ZedTo
                 });
             });
             ui.add_space(8.0);
+            let mut openqc_paths_changed = false;
             let cfg = &mut state.prefs.external_engines;
             egui::Grid::new("prefs_engines_grid")
                 .num_columns(3)
                 .spacing([10.0, 6.0])
                 .show(ui, |ui| {
-                    for (lbl, field, is_dir) in [
+                    for (idx, (lbl, field, is_dir)) in [
                         ("OpenQC-RS (openqc):", &mut cfg.openqc_executable, false),
                         ("OPENQC_DFTD3_LIB:", &mut cfg.openqc_dftd3_lib, false),
                         (
@@ -579,7 +580,10 @@ fn draw_external_engines(ui: &mut Ui, state: &mut WorkbenchState, tokens: &ZedTo
                         ("ORCA (orca):", &mut cfg.orca_executable, false),
                         ("GAUSS_EXEDIR:", &mut cfg.gauss_exedir, true),
                         ("GAUSS_SCRDIR:", &mut cfg.scratch_dir, true),
-                    ] {
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
                         ui.label(lbl);
                         let exists = field
                             .as_deref()
@@ -607,6 +611,9 @@ fn draw_external_engines(ui: &mut Ui, state: &mut WorkbenchState, tokens: &ZedTo
                                 .changed()
                             {
                                 *field = (!val.trim().is_empty()).then_some(val);
+                                if idx <= 1 {
+                                    openqc_paths_changed = true;
+                                }
                             }
                             if ui.small_button("Browse...").clicked() {
                                 let picked = if is_dir {
@@ -616,17 +623,23 @@ fn draw_external_engines(ui: &mut Ui, state: &mut WorkbenchState, tokens: &ZedTo
                                 };
                                 if let Some(p) = picked {
                                     *field = Some(p.to_string_lossy().into_owned());
+                                    if idx <= 1 {
+                                        openqc_paths_changed = true;
+                                    }
                                 }
                             }
                         });
                         ui.end_row();
                     }
                 });
+            if openqc_paths_changed {
+                state.calc_setup_ui.invalidate_openqc_probes();
+            }
 
             ui.add_space(10.0);
             ui.horizontal_wrapped(|ui| {
-                ui.strong("OpenQC Runtime & Dispersion Status (`openqc dispersion-info`)");
-                if zed_pill(ui, tokens, false, "Refresh dispersion-info", None).clicked() {
+                ui.strong("OpenQC Runtime, Capabilities & Optional Libraries");
+                if zed_pill(ui, tokens, false, "Refresh Capabilities", None).clicked() {
                     state.calc_setup_ui.invalidate_openqc_probes();
                 }
             });
@@ -634,18 +647,79 @@ fn draw_external_engines(ui: &mut Ui, state: &mut WorkbenchState, tokens: &ZedTo
                 .calc_setup_ui
                 .ensure_openqc_probes(&state.prefs.external_engines);
 
+            let caps = &state.calc_setup_ui.openqc_caps;
+            let schema_list = caps
+                .schema_versions
+                .iter()
+                .map(|v| format!("v{v}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new(format!("OpenQC Version: {}", caps.version))
+                        .small()
+                        .strong(),
+                );
+                ui.separator();
+                ui.label(RichText::new(format!("Results Schema(s): {schema_list}")).small());
+                ui.separator();
+                ui.label(
+                    RichText::new(format!("Source: {}", caps.source_command))
+                        .small()
+                        .color(tokens.text_muted),
+                );
+            });
+            if caps.is_legacy_fallback {
+                ui.colored_label(
+                    tokens.status_warning,
+                    "older OpenQC: limited options (capabilities JSON unavailable; using built-in static fallback)",
+                );
+            }
+
             if let Some(ref vstat) = state.calc_setup_ui.openqc_version {
                 if let Some(ref warn) = vstat.warning {
                     ui.colored_label(tokens.status_warning, warn);
                 } else {
                     ui.label(
-                        RichText::new(format!("Version: {}", vstat.raw_version))
+                        RichText::new(format!("RPC Version Check: {}", vstat.raw_version))
                             .small()
                             .color(tokens.status_success),
                     );
                 }
             }
 
+            ui.add_space(6.0);
+            ui.strong("Optional Libraries Status");
+            egui::Grid::new("openqc_opt_libs_grid")
+                .num_columns(4)
+                .spacing([12.0, 4.0])
+                .striped(true)
+                .show(ui, |ui| {
+                    ui.strong("Library");
+                    ui.strong("Status");
+                    ui.strong("Details");
+                    ui.strong("Install Hint");
+                    ui.end_row();
+                    for lib in &caps.optional_libs {
+                        ui.label(&lib.name);
+                        if lib.available {
+                            zed_status_dot(ui, tokens, tokens.status_success, "Available");
+                        } else {
+                            zed_status_dot(ui, tokens, tokens.status_warning, "Missing");
+                        }
+                        let detail = match (&lib.version, &lib.library_path) {
+                            (Some(v), Some(p)) => format!("v{v} ({p})"),
+                            (Some(v), None) => format!("v{v}"),
+                            (None, Some(p)) => p.clone(),
+                            (None, None) => "-".into(),
+                        };
+                        ui.label(RichText::new(detail).small());
+                        ui.label(RichText::new(&lib.install_hint).small().color(tokens.text_muted));
+                        ui.end_row();
+                    }
+                });
+
+            ui.add_space(6.0);
             if let Some(ref disp) = state.calc_setup_ui.openqc_dispersion {
                 let d_col = if disp.found {
                     tokens.status_success

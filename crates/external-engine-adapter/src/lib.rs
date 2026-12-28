@@ -1,6 +1,9 @@
 #![forbid(unsafe_code)]
 //! Engine-agnostic external computational chemistry adapter (`ComputationalEngine`),
-//! reference Gaussian 16 + `formchk`/`cubegen` utilities, and ORCA reference adapter.
+//! reference Gaussian 16 + `formchk`/`cubegen` utilities, ORCA, and OpenQC-RS capabilities adapter.
+
+pub mod capabilities;
+pub use capabilities::*;
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -474,6 +477,7 @@ impl ComputationalEngine for OrcaEngine {
             DispersionModel::None => {}
             DispersionModel::Gd3 => keywords.push("D3".into()),
             DispersionModel::Gd3Bj => keywords.push("D3BJ".into()),
+            DispersionModel::Gd4 => keywords.push("D4".into()),
         }
 
         match &spec.job_type {
