@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.12] - 2026-12-28
+
+### Added
+
+- Add OpenQC 0.2.44 fixtures (Opt+Freq, Benzene SP, D3(BJ), CPCM Solvent, NMR) and expand headless/E2E tests (Part D1)
+
 ## [0.1.11] - 2026-12-28
 
 ### Added

@@ -4,15 +4,21 @@
 use std::path::PathBuf;
 
 use app_shell::WorkbenchState;
+use app_shell::calc_setup_ui::draw_calc_setup;
 use app_shell::jobs_ui::draw_current_jobs_and_prefs;
+use app_shell::mo_editor_ui::draw_mo_editor;
+use app_shell::prefs_ui::{PrefsCategory, draw_preferences_panel};
 use app_shell::results_views_ui::draw_view_file_panel;
 use app_shell::spectra_ui::{
-    SpectraSubTab, active_charge_rows, active_irc_rows, active_normal_modes, active_opt_plot_data,
-    active_scan_rows, active_thermochemistry, draw_results_and_spectra, format_plot_hover_text,
+    SpectraSubTab, active_charge_rows, active_irc_rows, active_nmr_shieldings, active_normal_modes,
+    active_opt_plot_data, active_scan_rows, active_thermochemistry, draw_results_and_spectra,
+    format_plot_hover_text,
 };
 use app_shell::telemetry_ui::{draw_telemetry_panel, format_telemetry_rows};
 use job_manager::{JobProgressInfo, JobRecord, JobStatus, ProgressPhase, reduce_progress_display};
-use spectra_viewer::{LineShape, ir_spectrum_from_modes};
+use spectra_viewer::{
+    LineShape, export_nmr_csv, export_spectrum_png, ir_spectrum_from_modes, nmr_spectrum,
+};
 use vibration_viewer::scale_modes;
 
 fn examples_dir() -> PathBuf {
@@ -53,6 +59,39 @@ fn headless_windows_load_openqc_fixtures_and_render_non_empty_series() {
     assert_eq!(opt.converged, Some(true));
     assert!(st.active_group().unwrap().frames.len() >= 3);
 
+    // 2b. Release 0.2.44 Opt+Freq, Benzene SP, B3LYP-D3(BJ), and CPCM Solvent fixtures
+    st.open_path(&dir.join("water_openqc_opt_freq.gjf"));
+    st.open_path(&dir.join("water_openqc_opt_freq.results.json"));
+    assert_eq!(active_normal_modes(&st).len(), 3);
+    assert!(active_thermochemistry(&st).is_some());
+    assert!(!active_opt_plot_data(&st).opt_energy_pts.is_empty());
+
+    st.open_path(&dir.join("benzene_openqc_sp.gjf"));
+    st.open_path(&dir.join("benzene_openqc_sp.results.json"));
+    assert!(
+        st.mo_ui
+            .diagram
+            .as_ref()
+            .is_some_and(|d| d.alpha_orbitals.len() == 36)
+    );
+    assert!(!active_charge_rows(&st).is_empty());
+
+    st.open_path(&dir.join("water_openqc_b3lyp_d3bj.gjf"));
+    st.open_path(&dir.join("water_openqc_b3lyp_d3bj.results.json"));
+    assert!(
+        st.active_results
+            .as_ref()
+            .is_some_and(|r| r.total_energy_ha < -75.0)
+    );
+
+    st.open_path(&dir.join("water_openqc_solvent_sp.gjf"));
+    st.open_path(&dir.join("water_openqc_solvent_sp.results.json"));
+    assert!(
+        st.active_results
+            .as_ref()
+            .is_some_and(|r| r.total_energy_ha < -74.96)
+    );
+
     // 3. Water Scan fixture -> Coord vs Energy, Scan geometries, Charges, Orbitals
     st.open_path(&dir.join("water_openqc_scan.gjf"));
     st.open_path(&dir.join("water_openqc_scan.results.json"));
@@ -80,20 +119,40 @@ fn headless_windows_load_openqc_fixtures_and_render_non_empty_series() {
             .is_some_and(|d| d.alpha_orbitals.len() == 8)
     );
 
-    // 5. Headless egui pass across Results subtabs, Telemetry, Log Viewer, and Job Manager
+    // 4b. Release 0.2.44 Water NMR fixture -> Shielding tensors, Lorentzian + stick NMR series, CSV + PNG
+    st.open_path(&dir.join("water_openqc_nmr.gjf"));
+    st.open_path(&dir.join("water_openqc_nmr.results.json"));
+    let shieldings = active_nmr_shieldings(&st);
+    assert_eq!(shieldings.len(), 3);
+    assert!(shieldings[0].tensor_ppm.is_some());
+    assert!(shieldings[0].eigenvalues_ppm.is_some());
+    let nmr_series = nmr_spectrum("1H NMR", &shieldings, "H", 31.8, 0.5, LineShape::Lorentzian);
+    assert_eq!(nmr_series.sticks.len(), 2);
+    assert!(!nmr_series.curve.is_empty());
+    let csv = export_nmr_csv(&shieldings, "H", 31.8, &[]);
+    assert!(csv.contains("Txx") && csv.contains("H"));
+    let png = export_spectrum_png(&[&nmr_series], true, 640, 360);
+    assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+
+    // 5. Headless egui pass across Results subtabs (incl. NMR), MO Editor, Calc Setup, Prefs, Telemetry, Log Viewer, and Job Manager
     let ctx = egui::Context::default();
+    st.prefs_ui.category = PrefsCategory::ExternalEngines;
     let mut full_output = ctx.run_ui(egui::RawInput::default(), |ui| {
         egui::CentralPanel::default().show(ui, |ui| {
             for sub in [
                 SpectraSubTab::IrRaman,
                 SpectraSubTab::ScfOpt,
                 SpectraSubTab::ScanIrc,
+                SpectraSubTab::Nmr,
                 SpectraSubTab::Charges,
                 SpectraSubTab::Telemetry,
             ] {
                 st.spectra_ui.subtab = sub;
                 draw_results_and_spectra(ui, &mut st);
             }
+            draw_mo_editor(ui, &mut st);
+            draw_calc_setup(ui, &mut st);
+            draw_preferences_panel(ui, &mut st);
             draw_telemetry_panel(ui, &mut st);
             draw_view_file_panel(ui, &mut st);
             draw_current_jobs_and_prefs(ui, &mut st);

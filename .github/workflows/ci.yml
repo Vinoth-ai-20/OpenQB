@@ -45,7 +45,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p /tmp/openqc-bin
-          if curl -fsSL https://github.com/Vinoth-ai-20/openqc/releases/latest/download/openqc-linux-x86_64.tar.gz -o /tmp/openqc.tar.gz; then
+          ASSET_URL="$(curl -fsSL https://api.github.com/repos/Vinoth-ai-20/OpenQC/releases?per_page=1 | python3 -c "import json,sys; r=json.load(sys.stdin); a=[x['browser_download_url'] for x in r[0].get('assets',[]) if 'linux-x86_64.tar.gz' in x['name']]; print(a[0] if a else '')")"
+          if [ -z "$ASSET_URL" ]; then
+            ASSET_URL="https://github.com/Vinoth-ai-20/OpenQC/releases/latest/download/openqc-linux-x86_64.tar.gz"
+          fi
+          if curl -fsSL "$ASSET_URL" -o /tmp/openqc.tar.gz; then
             tar -xzf /tmp/openqc.tar.gz -C /tmp/openqc-bin
             BIN="$(find /tmp/openqc-bin -type f -name openqc | head -n1)"
             if [ -n "$BIN" ]; then
@@ -60,8 +64,10 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path "$env:TEMP\openqc-bin" | Out-Null
-          $url = "https://github.com/Vinoth-ai-20/openqc/releases/latest/download/openqc-windows-x86_64.zip"
-          Invoke-WebRequest -Uri $url -OutFile "$env:TEMP\openqc.zip"
+          $rels = Invoke-RestMethod -Uri "https://api.github.com/repos/Vinoth-ai-20/OpenQC/releases?per_page=1"
+          $asset = $rels[0].assets | Where-Object { $_.name -like "*windows-x86_64.zip" } | Select-Object -First 1 -ExpandProperty browser_download_url
+          if (-not $asset) { $asset = "https://github.com/Vinoth-ai-20/OpenQC/releases/latest/download/openqc-windows-x86_64.zip" }
+          Invoke-WebRequest -Uri $asset -OutFile "$env:TEMP\openqc.zip"
           Expand-Archive -Path "$env:TEMP\openqc.zip" -DestinationPath "$env:TEMP\openqc-bin" -Force
           $bin = Get-ChildItem -Path "$env:TEMP\openqc-bin" -Recurse -Filter "openqc.exe" | Select-Object -First 1 -ExpandProperty FullName
           if ($bin) { "OPENQC_BIN=$bin" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append }

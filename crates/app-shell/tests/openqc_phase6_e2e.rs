@@ -10,8 +10,9 @@ use std::time::Duration;
 
 use external_engine_adapter::{
     AdapterError, ComputationalEngine, CubegenKind, CubegenQuality, EngineStatus, OpenQcEngine,
-    probe_openqc_basis_info, probe_openqc_basis_list, probe_openqc_dispersion,
-    probe_openqc_version, run_openqc_capabilities, run_openqc_cost_estimate, run_openqc_cube,
+    probe_openqc_basis_info, probe_openqc_basis_list, probe_openqc_capabilities,
+    probe_openqc_dispersion, probe_openqc_version, run_openqc_capabilities,
+    run_openqc_cost_estimate, run_openqc_cube,
 };
 use gaussian_io::{GaussianJobSpec, JobTypeSpec, MethodFamily};
 use gaussian_output_parser::{
@@ -98,7 +99,12 @@ fn openqc_falls_back_gracefully_when_absent_and_roundtrips_live_workbench_pipeli
     assert!(bases.iter().any(|b| b.eq_ignore_ascii_case("STO-3G")));
     let bsum = probe_openqc_basis_info(&cfg, "STO-3G").expect("basis info summary");
     assert!(bsum.contains("STO-3G"));
-    let _disp = probe_openqc_dispersion(&cfg).expect("dispersion-info probe");
+    let disp = probe_openqc_dispersion(&cfg).expect("dispersion-info probe");
+    let structured_caps = probe_openqc_capabilities(&cfg, Some(&disp));
+    assert!(!structured_caps.is_legacy_fallback);
+    assert!(!structured_caps.methods.is_empty());
+    assert!(!structured_caps.basis_sets.is_empty());
+    assert_eq!(structured_caps.optional_libs.len(), 3);
 
     let group = water_group();
     let spec = GaussianJobSpec {
